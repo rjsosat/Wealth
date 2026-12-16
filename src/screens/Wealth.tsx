@@ -66,7 +66,7 @@ function AccountList({ title, list, onEdit }: { title: string; list: Account[]; 
         {list.map((a) => (
           <button className="row" key={a.id} onClick={() => onEdit(a)} style={a.includeInNetWorth ? undefined : { opacity: 0.55 }}>
             <span className="badge" style={{ background: 'var(--surface-2)' }}>{KIND_EMOJI[a.kind]}</span>
-            <div className="grow"><div className="title">{a.name}</div><div className="sub">{KIND_LABEL[a.kind]}{a.currency && a.nativeBalance != null && a.currency !== data.settings.currency ? ` · ${formatMoney(a.nativeBalance, a.currency)}` : ''}{a.estimated ? ' · estimado' : ''}{a.includeInNetWorth ? '' : ' · excluida'}</div></div>
+            <div className="grow"><div className="title">{a.name}</div><div className="sub">{KIND_LABEL[a.kind]}{a.currency && a.nativeBalance != null && a.currency !== data.settings.currency ? ` · ${formatMoney(a.nativeBalance, a.currency)}` : ''}{a.estimated ? ' · estimado' : ''}{a.kind === 'investment' && a.balanceDate ? ` · valor al ${shortDate(a.balanceDate)}` : ''}{a.includeInNetWorth ? '' : ' · excluida'}</div></div>
             <div className="amount">{a.estimated ? '~ ' : ''}<Money c={a.balance} /></div>
           </button>
         ))}

@@ -61,7 +61,7 @@ describe('saldos', () => {
     expect(balances(b).bank).toBe(195_000);
     // Hacia atrás: antes del gasto de octubre había 999 más.
     expect(balanceAt(b[0], Date.parse('2026-09-30T00:00:00Z'))).toBe(299_900);
-    expect(toAccounts(b, S)[0].estimated).toBe(false);
+    expect(toAccounts(b, S)[0]).toMatchObject({ estimated: false, balanceDate: '2026-10-31' });
   });
   it('no presenta como activo una tarjeta con historial incompleto', () => {
     expect(balances(books([[row({ payment_method: 'card', amount: 500 }), true]])).card).toBe(0);

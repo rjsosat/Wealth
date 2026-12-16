@@ -23,6 +23,8 @@ export interface Account {
   nativeBalance?: Cents;
   /** true mientras el usuario no haya confirmado el saldo real. */
   estimated?: boolean;
+  /** Día del último saldo real confirmado. */
+  balanceDate?: ISODate;
 }
 
 export interface Category {

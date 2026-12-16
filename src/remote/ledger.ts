@@ -134,6 +134,8 @@ export function balanceAt(book: AccountBook, when: number): Cents {
   return last ? last.amount + sum(last.at, when) : anchors[0].amount - sum(when, anchors[0].at);
 }
 
+const limaDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' });
+
 export function toAccounts(books: AccountBook[], s: Settings): Account[] {
   return books.map((b) => {
     const native = balanceAt(b, Infinity);
@@ -146,6 +148,7 @@ export function toAccounts(books: AccountBook[], s: Settings): Account[] {
       currency: b.account.currency,
       nativeBalance: native,
       estimated: b.anchors.length === 0,
+      balanceDate: b.anchors.length ? limaDay.format(b.anchors[b.anchors.length - 1].at) : undefined,
     };
   });
 }
