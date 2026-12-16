@@ -3,6 +3,7 @@ import { useLookups, useStore } from '../store/store';
 import { useNav } from '../ui/nav';
 import { useReview } from './Review';
 import { Card, CatBadge, Header, Money, Progress, useMoney } from '../ui/kit';
+import { useHiddenTotal } from '../ui/privacy';
 import { LineChart, PaceChart } from '../ui/charts';
 import { computePace, leftToSpend, PACE_LABEL } from '../logic/pace';
 import { spendByCategory, spendTxns, topCategories } from '../logic/spending';
@@ -33,6 +34,8 @@ export function Home() {
       .slice(0, 5);
   }, [data.recurring, today]);
   const nw = netWorth(data.accounts);
+  const next = data.recurring.filter((r) => r.active && r.amount < 0 && r.nextDate >= today).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
+  const [hidden, toggleHidden] = useHiddenTotal();
   const estimated = data.accounts.filter((a) => a.estimated && a.includeInNetWorth).length;
   const history = data.snapshots.slice(-12).map((s) => ({ x: s.date, v: s.assets - s.debts }));
 
@@ -42,22 +45,22 @@ export function Home() {
   return (
     <>
       <Header title={greeting} right={<button className="icon-btn filled" aria-label="Agregar movimiento" onClick={nav.addTxn}>＋</button>} />
-      <Card title="Lo que tienes a tu nombre" action={<button className="link" onClick={() => nav.open('networth')}>Ver cuentas</button>}>
-        <div className="big">{estimated ? '~ ' : ''}<Money c={nw.net} whole /></div>
-        <div className="small muted">Tienes <Money c={nw.assets} whole /> · Debes <Money c={nw.debts} whole /></div>
-        <LineChart points={history} height={70} />
-        {estimated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>Es un estimado: falta confirmar el saldo de {estimated} cuenta{estimated === 1 ? '' : 's'}.</p>}
+      <Card title="Lo que tienes a tu nombre" action={<button className="link" aria-pressed={hidden} onClick={toggleHidden}>{hidden ? 'Mostrar' : 'Ocultar'}</button>}>
+        {hidden ? (
+          <>
+            <div className="big" aria-label="Total oculto">***</div>
+            <div className="small muted">Tienes *** · Debes ***</div>
+          </>
+        ) : (
+          <>
+            <div className="big">{estimated ? '~ ' : ''}<Money c={nw.net} whole /></div>
+            <div className="small muted">Tienes <Money c={nw.assets} whole /> · Debes <Money c={nw.debts} whole /></div>
+            <LineChart points={history} height={70} />
+            {estimated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>Es un estimado: falta confirmar el saldo de {estimated} cuenta{estimated === 1 ? '' : 's'}.</p>}
+          </>
+        )}
+        <button className="btn secondary" style={{ marginTop: 12 }} onClick={() => nav.open('networth')}>Ver cuentas</button>
       </Card>
-      {review && review.total > 0 && (
-        <Card>
-          <button className="row" style={{ padding: 0, minHeight: 0 }} onClick={() => nav.open('review')}>
-            <span className="badge" style={{ background: 'color-mix(in srgb, var(--warn) 18%, transparent)' }}>📝</span>
-            <div className="grow"><div className="title">{review.total} por revisar</div>
-              <div className="sub">{[review.balances.length && `${review.balances.length} saldos`, review.pending.length && `${review.pending.length} categorías`, review.duplicates.length && `${review.duplicates.length} duplicados`].filter(Boolean).join(' · ')}</div></div>
-            <span className="chev">›</span>
-          </button>
-        </Card>
-      )}
       <Card>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
@@ -93,16 +96,16 @@ export function Home() {
         )}
       </Card>
 
-      <Card title="Próximos 7 días" flush action={<button className="link" onClick={() => nav.setTab('recurring')}>Ver todo</button>}>
-        {upcoming.length === 0 && <p className="muted small" style={{ padding: '0 16px 8px' }}>No hay cargos recurrentes esta semana.</p>}
-        {upcoming.map(({ r, date }) => (
-          <div className="row" key={`${r.id}${date}`}>
-            <CatBadge cat={cat.get(r.categoryId)} />
-            <div className="grow"><div className="title">{r.name}</div><div className="sub">{dayLabel(date, today)}</div></div>
-            <div className={`amount ${r.amount > 0 ? 'pos' : ''}`}>{r.estimate ? '~ ' : ''}<Money c={r.amount} sign /></div>
-          </div>
-        ))}
-      </Card>
+      {review && review.total > 0 && (
+        <Card>
+          <button className="row" style={{ padding: 0, minHeight: 0 }} onClick={() => nav.open('review')}>
+            <span className="badge" style={{ background: 'color-mix(in srgb, var(--warn) 18%, transparent)' }}>📝</span>
+            <div className="grow"><div className="title">{review.total} por revisar</div>
+              <div className="sub">{[review.balances.length && `${review.balances.length} saldo${review.balances.length === 1 ? '' : 's'}`, review.pending.length && `${review.pending.length} categoría${review.pending.length === 1 ? '' : 's'}`, review.duplicates.length && `${review.duplicates.length} duplicado${review.duplicates.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div></div>
+            <span className="chev">›</span>
+          </button>
+        </Card>
+      )}
 
       <Card title="Dónde se va tu dinero" flush action={<button className="link" onClick={() => nav.setTab('spending')}>Detalle</button>}>
         {top.length === 0 && <p className="muted small" style={{ padding: '0 16px 8px' }}>Aún no hay gastos este mes.</p>}
@@ -129,6 +132,17 @@ export function Home() {
           ))}
         </Card>
       )}
+
+      <Card title="Próximos 7 días" flush action={<button className="link" onClick={() => nav.setTab('recurring')}>Ver todo</button>}>
+        {upcoming.length === 0 && <p className="muted small" style={{ padding: '0 16px 8px' }}>Nada por pagar esta semana.{next && <> Lo próximo: <strong>{next.name}</strong>, {dayLabel(next.nextDate, today)}, {money(Math.abs(next.amount))}.</>}</p>}
+        {upcoming.map(({ r, date }) => (
+          <div className="row" key={`${r.id}${date}`}>
+            <CatBadge cat={cat.get(r.categoryId)} />
+            <div className="grow"><div className="title">{r.name}</div><div className="sub">{dayLabel(date, today)}</div></div>
+            <div className={`amount ${r.amount > 0 ? 'pos' : ''}`}>{r.estimate ? '~ ' : ''}<Money c={r.amount} sign /></div>
+          </div>
+        ))}
+      </Card>
     </>
   );
 }

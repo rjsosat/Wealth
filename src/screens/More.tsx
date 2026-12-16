@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import type { AppData, SpendLimitMode } from '../model';
 import { useStore } from '../store/store';
 import { useNav, type Page } from '../ui/nav';
+import { useHiddenTotal } from '../ui/privacy';
 import { useReview } from './Review';
 import { Card, Field, Header, Money, MoneyInput, Segmented, toast } from '../ui/kit';
 import { netWorth } from '../logic/goals';
@@ -11,12 +12,13 @@ import { monthOf } from '../lib/dates';
 export function More() {
   const { data, today, mode, remote, ledger } = useStore();
   const review = useReview(ledger, data.accounts);
+  const [hidden] = useHiddenTotal();
   const nav = useNav();
   const b = budgetFor(data, monthOf(today));
   const items: { page: Page; emoji: string; title: string; sub: ReactNode }[] = [
     ...(review ? [{ page: 'review' as const, emoji: '📝', title: 'Por revisar', sub: review.total ? `${review.total} pendientes` : 'Todo al día' }] : []),
     { page: 'budget', emoji: '📊', title: 'Presupuesto', sub: b ? <>Ahorro planificado <Money c={savingsTarget(b)} whole /></> : 'Sin presupuesto este mes' },
-    { page: 'networth', emoji: '📈', title: 'Patrimonio', sub: <Money c={netWorth(data.accounts).net} whole /> },
+    { page: 'networth', emoji: '📈', title: 'Patrimonio', sub: hidden ? '***' : <Money c={netWorth(data.accounts).net} whole /> },
     { page: 'goals', emoji: '🎯', title: 'Metas', sub: `${data.goals.length} meta${data.goals.length === 1 ? '' : 's'}` },
     { page: 'rules', emoji: '⚙️', title: 'Reglas', sub: `${data.rules.length} regla${data.rules.length === 1 ? '' : 's'}` },
     { page: 'accounts', emoji: '🏦', title: 'Cuentas', sub: `${data.accounts.length} cuenta${data.accounts.length === 1 ? '' : 's'}` },
