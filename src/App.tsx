@@ -5,7 +5,9 @@ import { ToastHost } from './ui/kit';
 import { Home } from './screens/Home';
 import { Spending } from './screens/Spending';
 import { Transactions } from './screens/Transactions';
-import { TransactionSheet } from './screens/TransactionSheet';
+import { AddTransactionSheet, TransactionSheet } from './screens/TransactionSheet';
+import { LedgerSheet } from './screens/LedgerSheet';
+import { Review } from './screens/Review';
 import { Recurring } from './screens/Recurring';
 import { Budget } from './screens/Budget';
 import { Accounts, Goals, NetWorth } from './screens/Wealth';
@@ -25,20 +27,21 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
 ];
 
 const PAGES: Record<Page, () => JSX.Element> = {
-  budget: Budget, networth: NetWorth, goals: Goals, rules: Rules, accounts: Accounts, settings: SettingsScreen,
+  budget: Budget, networth: NetWorth, goals: Goals, rules: Rules, accounts: Accounts, settings: SettingsScreen, review: Review,
 };
 
 export function App() {
-  const { ready } = useStore();
+  const { ready, ledger } = useStore();
   const [tab, setTabState] = useState<Tab>('home');
   const [page, setPage] = useState<Page | null>(null);
   const [txnId, setTxnId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [txnFilter, setTxnFilter] = useState<TxnFilter>({});
   const scroller = useRef<HTMLElement>(null);
 
   // Integra el gesto/botón "atrás" del sistema con las páginas secundarias.
   useEffect(() => {
-    const onPop = () => { setTxnId(null); setPage(null); };
+    const onPop = () => { setTxnId(null); setAdding(false); setPage(null); };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -56,6 +59,7 @@ export function App() {
     open: (p) => { history.pushState({ p }, ''); setPage(p); },
     back: () => { if (history.state?.p) history.back(); else setPage(null); },
     openTxn: (id) => setTxnId(id),
+    addTxn: () => setAdding(true),
     showTransactions: (f) => { setTxnFilter(f); setPage(null); setTabState('transactions'); },
   }), [tab, setTab, page, txnFilter]);
 
@@ -75,7 +79,8 @@ export function App() {
             </button>
           ))}
         </nav>
-        {txnId && <TransactionSheet id={txnId} onClose={() => setTxnId(null)} />}
+        {txnId && (ledger ? <LedgerSheet key={txnId} ledger={ledger} id={txnId} onClose={() => setTxnId(null)} /> : <TransactionSheet id={txnId} onClose={() => setTxnId(null)} />)}
+        {adding && (ledger ? <LedgerSheet ledger={ledger} id={null} onClose={() => setAdding(false)} /> : <AddTransactionSheet onClose={() => setAdding(false)} />)}
         <ToastHost />
       </div>
     </NavCtx.Provider>

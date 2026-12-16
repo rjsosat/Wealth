@@ -215,8 +215,9 @@ button { cursor: pointer; }
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h) + var(--sab) + 16px); z-index: 60;
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 15px; font-weight: 600;
-  animation: fade 0.2s ease; max-width: calc(100% - 32px);
+  animation: fade 0.2s ease; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 14px;
 }
+.toast button { border: 0; background: none; color: inherit; font-weight: 750; text-decoration: underline; min-height: 32px; padding: 0; }
 
 .empty { text-align: center; padding: 32px 16px; color: var(--text-2); }
 .empty .e { font-size: 40px; }

@@ -8,7 +8,7 @@ const fmt = (currency: string, compact: boolean) => {
   const key = `${currency}|${compact}`;
   let f = cache.get(key);
   if (!f) {
-    f = new Intl.NumberFormat(LOCALE, {
+    f = new Intl.NumberFormat(currency === 'PEN' ? 'es-PE' : LOCALE, {
       style: 'currency',
       currency,
       currencyDisplay: 'narrowSymbol',

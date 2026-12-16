@@ -11,7 +11,10 @@ import { loadData, loadKey, requestPersistence, saveData, saveKey } from './db';
 import { emptyData } from './defaults';
 import { buildDemo } from './demo';
 import { supabase } from '../remote/client';
-import { composeAppData, type RemoteOwned, type RemoteRaw } from '../remote/mapping';
+import { composeAppData, isCardPayment, resolveRows, type RemoteOwned, type RemoteRaw, type TxRow } from '../remote/mapping';
+import { editing, type TransferInput, type TxInput } from '../remote/editing';
+import type { LedgerAccount } from '../remote/ledger';
+import type { ReviewRow } from '../remote/review';
 import { loadRemote, writes } from '../remote/repo';
 import { toast } from '../ui/toast';
 import { Login } from '../screens/Login';
@@ -54,14 +57,36 @@ export interface RemoteStatus {
   signOut(): void;
 }
 
+/** Edición de los movimientos y cuentas guardados en Supabase. Cada acción devuelve si se guardó. */
+export interface Ledger {
+  rows: Map<string, ReviewRow>;
+  accounts: LedgerAccount[];
+  rules: RemoteRaw['rules'];
+  dismissedPairs: Set<string>;
+  categoryIds: Set<string>;
+  transferCategoryId: string;
+  create(t: TxInput): Promise<boolean>;
+  edit(id: string, t: TxInput): Promise<boolean>;
+  transfer(i: TransferInput): Promise<boolean>;
+  convertToTransfer(id: string, side: 'out' | 'in', i: TransferInput): Promise<boolean>;
+  markTransfer(outId: string, inId: string): Promise<boolean>;
+  categorize(items: { id: string; categoryId: string; title?: string }[]): Promise<boolean>;
+  remove(ids: string[]): Promise<boolean>;
+  restore(ids: string[]): Promise<boolean>;
+  addRule(pattern: string, title: string, categoryId: string): Promise<boolean>;
+  dismissPair(key: string): Promise<boolean>;
+  saveAccount(a: { id?: string; name: string; kind: Account['kind']; currency: string; include: boolean; aliases: string[]; balance: Cents | null }): Promise<boolean>;
+}
+
 interface Store {
   data: AppData;
   ready: boolean;
   today: ISODate;
   actions: Actions;
-  /** 'remote': datos de Supabase; movimientos, cuentas, categorías y reglas son de solo lectura. */
   mode: 'local' | 'remote';
   remote: RemoteStatus | null;
+  /** Solo en modo remoto. */
+  ledger: Ledger | null;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -217,7 +242,7 @@ function LocalStoreProvider({ children }: { children: ReactNode }) {
     replaceAll: (d) => setData(hydrate(d, todayISO())),
   }), [set]);
 
-  const value = useMemo<Store>(() => ({ data, ready, today, actions, mode: 'local', remote: null }), [data, ready, today, actions]);
+  const value = useMemo<Store>(() => ({ data, ready, today, actions, mode: 'local', remote: null, ledger: null }), [data, ready, today, actions]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -233,7 +258,7 @@ function moveMoney(g: Goal, amount: Cents): Goal {
 }
 
 // ======================================================================
-// Modo remoto: Supabase. Tablas existentes en solo lectura; tablas wealth_* editables.
+// Modo remoto: Supabase.
 // ======================================================================
 
 interface RemoteCache { raw: RemoteRaw; owned: RemoteOwned; savedAt: string }
@@ -268,10 +293,6 @@ function RemoteStoreProvider({ children }: { children: ReactNode }) {
       const savedAt = new Date().toISOString();
       setLastSync(savedAt);
       void saveKey<RemoteCache>('remote-cache', { ...fresh, savedAt });
-      // Guarda el patrimonio de hoy para construir el historial con el tiempo.
-      const composed = composeAppData(fresh.raw, fresh.owned, todayISO());
-      const nw = netWorth(composed.accounts);
-      void writes(db).saveSnapshot({ date: todayISO(), assets: nw.assets, debts: nw.debts }).catch(() => undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -312,7 +333,8 @@ function RemoteStoreProvider({ children }: { children: ReactNode }) {
     const save = (p: Promise<void>) => p.catch((e: unknown) => toast(`No se pudo guardar: ${e instanceof Error ? e.message : e}`));
     const patchOwned = (fn: (o: RemoteOwned) => RemoteOwned) => setOwned((o) => (o ? fn(o) : o));
     const categoryIds = () => new Set((rawRef.current?.categories ?? []).map((c) => c.id));
-    const readOnly = (what: string) => () => toast(`Solo lectura: ${what} vienen de tu base y aún no se editan desde Wealth.`);
+    // En modo remoto estas ediciones pasan por `ledger`; aquí solo queda lo que aún no se puede cambiar.
+    const readOnly = (what: string) => () => toast(`${what[0].toUpperCase()}${what.slice(1)} no se editan desde aquí.`);
     const txRO = readOnly('los movimientos');
     return {
       addTransaction: txRO,
@@ -365,6 +387,74 @@ function RemoteStoreProvider({ children }: { children: ReactNode }) {
     };
   }, [db]);
 
+  const ledger = useMemo<Ledger | null>(() => {
+    if (!raw || !owned) return null;
+    const { rows, accounts } = resolveRows(raw, owned);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const e = editing(db);
+    const attempt = async (fn: () => Promise<void>): Promise<boolean> => {
+      try { await fn(); return true; } catch (err) {
+        toast(`No se pudo guardar: ${err instanceof Error ? err.message : err}`);
+        return false;
+      }
+    };
+    const merge = (changed: TxRow[]) => setRaw((r) => {
+      if (!r) return r;
+      const ids = new Set(changed.map((c) => c.id));
+      return { ...r, transactions: [...r.transactions.filter((t) => !ids.has(t.id)), ...changed] };
+    });
+    const need = (id: string) => {
+      const row = byId.get(id);
+      if (!row) throw new Error('El movimiento ya no existe.');
+      return row;
+    };
+    const transferCategoryId = raw.categories.find((c) => c.type.toLowerCase() === 'transfer' && !isCardPayment(c.name))?.id ?? 'uncategorized';
+    return {
+      rows: byId, accounts, rules: raw.rules, transferCategoryId,
+      dismissedPairs: new Set(owned.dismissedPairs ?? []),
+      categoryIds: new Set(raw.categories.map((c) => c.id)),
+      create: (t) => attempt(async () => merge([await e.create(t)])),
+      edit: (id, t) => attempt(async () => merge([await e.edit(need(id), t)])),
+      transfer: (i) => attempt(async () => merge(await e.createTransfer(i))),
+      convertToTransfer: (id, side, i) => attempt(async () => merge(await e.convertToTransfer(need(id), side, i))),
+      markTransfer: (a, b) => attempt(async () => merge(await e.markTransfer(need(a), need(b), need(a), transferCategoryId))),
+      categorize: (items) => attempt(async () => {
+        const results = await Promise.allSettled(items.map((i) => e.categorize(i.id, i.categoryId, i.title)));
+        merge(results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])));
+        const failed = results.filter((r) => r.status === 'rejected').length;
+        if (failed) throw new Error(`${failed} de ${items.length} movimientos no se actualizaron.`);
+      }),
+      remove: (ids) => attempt(async () => {
+        await e.remove(ids);
+        setRaw((r) => (r ? { ...r, transactions: r.transactions.filter((t) => !ids.includes(t.id)) } : r));
+      }),
+      restore: (ids) => attempt(async () => merge(await e.restore(ids))),
+      addRule: (pattern, title, categoryId) => attempt(async () => {
+        const rule = await e.addRule(pattern, title, categoryId);
+        setRaw((r) => (r ? { ...r, rules: [...r.rules, rule] } : r));
+      }),
+      dismissPair: (key) => attempt(async () => {
+        await e.dismissPair(key);
+        setOwned((o) => (o ? { ...o, dismissedPairs: [...(o.dismissedPairs ?? []), key] } : o));
+      }),
+      saveAccount: (a) => attempt(async () => {
+        let id = a.id;
+        if (!id) {
+          const row = await e.addAccount(a.name, a.kind);
+          id = row.id;
+          setRaw((r) => (r ? { ...r, accounts: [...r.accounts, row] } : r));
+        }
+        const settings = { account_id: id, currency: a.currency, include_in_net_worth: a.include, aliases: a.aliases };
+        await e.saveAccountSettings(settings);
+        setOwned((o) => (o ? { ...o, accountSettings: [...(o.accountSettings ?? []).filter((x) => x.account_id !== id), settings] } : o));
+        if (a.balance != null) {
+          const balance = await e.setBalance(id, a.balance);
+          setOwned((o) => (o ? { ...o, balances: [...(o.balances ?? []), balance] } : o));
+        }
+      }),
+    };
+  }, [raw, owned, db]);
+
   const remote = useMemo<RemoteStatus>(() => ({
     email: session?.user.email ?? null,
     syncing,
@@ -380,8 +470,8 @@ function RemoteStoreProvider({ children }: { children: ReactNode }) {
   }), [session, syncing, error, lastSync, reload, db]);
 
   const value = useMemo<Store>(
-    () => ({ data, ready: !!raw && !!owned, today, actions, mode: 'remote', remote }),
-    [data, raw, owned, today, actions, remote],
+    () => ({ data, ready: !!raw && !!owned, today, actions, mode: 'remote', remote, ledger }),
+    [data, raw, owned, today, actions, remote, ledger],
   );
 
   if (session === undefined) return <div className="empty" style={{ paddingTop: 80 }}>Cargando…</div>;

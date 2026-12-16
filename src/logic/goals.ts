@@ -26,7 +26,8 @@ export function netWorth(accounts: Account[]): { assets: Cents; debts: Cents; ne
   let debts = 0;
   for (const a of accounts) {
     if (!a.includeInNetWorth) continue;
-    if (isDebtKind(a.kind)) debts += Math.abs(a.balance);
+    // Una tarjeta con saldo a favor suma como activo.
+    if (isDebtKind(a.kind) && a.balance < 0) debts -= a.balance;
     else assets += a.balance;
   }
   return { assets, debts, net: assets - debts };

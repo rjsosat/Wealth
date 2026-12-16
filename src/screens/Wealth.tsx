@@ -3,9 +3,11 @@ import type { Account, AccountKind, Cents, Goal } from '../model';
 import { uid } from '../model';
 import { useStore } from '../store/store';
 import { useNav } from '../ui/nav';
+import { RemoteAccountSheet } from './RemoteAccountSheet';
 import { Card, Empty, Field, Header, Money, MoneyInput, Progress, Segmented, Sheet, Toggle, toast, useMoney } from '../ui/kit';
 import { LineChart } from '../ui/charts';
 import { canWithdraw, clampGoalTarget, goalProgress, isDebtKind, MAX_GOAL_TARGET, MIN_GOAL_TARGET, netWorth, suggestedMonthly } from '../logic/goals';
+import { formatMoney } from '../lib/money';
 import { addDays, addMonthsClamped, dayLabel, shortDate } from '../lib/dates';
 
 const KIND_LABEL: Record<AccountKind, string> = {
@@ -17,7 +19,7 @@ const KIND_EMOJI: Record<AccountKind, string> = {
 };
 
 export function NetWorth() {
-  const { data, today, mode } = useStore();
+  const { data, today, mode, ledger } = useStore();
   const nav = useNav();
   const [range, setRange] = useState<'3m' | '6m' | 'all'>('6m');
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
@@ -31,7 +33,7 @@ export function NetWorth() {
 
   return (
     <>
-      <Header title="Patrimonio" onBack={nav.back} right={mode === 'local' && <button className="icon-btn filled" aria-label="Agregar cuenta" onClick={() => setEditing('new')}>＋</button>} />
+      <Header title="Patrimonio" onBack={nav.back} right={<button className="icon-btn filled" aria-label="Agregar cuenta" onClick={() => setEditing('new')}>＋</button>} />
       <Card>
         <div className="muted small">Patrimonio neto</div>
         <div className="big"><Money c={nw.net} whole /></div>
@@ -43,18 +45,19 @@ export function NetWorth() {
           <div className="stat"><div className="label">Deudas</div><div className="value neg"><Money c={nw.debts} whole /></div></div>
         </div>
       </Card>
-      <AccountList title="Activos" list={assets} onEdit={mode === 'local' ? setEditing : accountsReadOnly} />
-      <AccountList title="Deudas" list={debts} onEdit={mode === 'local' ? setEditing : accountsReadOnly} />
-      {mode === 'remote' && <p className="small faint" style={{ textAlign: 'center' }}>Saldos calculados: saldo inicial de cada cuenta + sus movimientos.</p>}
+      <AccountList title="Activos" list={assets} onEdit={setEditing} />
+      <AccountList title="Deudas" list={debts} onEdit={setEditing} />
+      {mode === 'remote' && data.accounts.some((a) => a.estimated) && <p className="small muted" style={{ textAlign: 'center' }}>Las cuentas con ~ son estimadas. Tócalas para escribir su saldo real.</p>}
       {data.accounts.length === 0 && <Empty emoji="🏦" title="Agrega tus cuentas">Registra saldos de cuentas, tarjetas, préstamos e inversiones.</Empty>}
-      {editing && <AccountSheet value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && (ledger
+        ? <RemoteAccountSheet ledger={ledger} value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+        : <AccountSheet value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />)}
     </>
   );
 }
 
-const accountsReadOnly = () => toast('Solo lectura: las cuentas vienen de tu base de Supabase.');
-
 function AccountList({ title, list, onEdit }: { title: string; list: Account[]; onEdit: (a: Account) => void }) {
+  const { data } = useStore();
   if (!list.length) return null;
   return (
     <>
@@ -63,8 +66,8 @@ function AccountList({ title, list, onEdit }: { title: string; list: Account[]; 
         {list.map((a) => (
           <button className="row" key={a.id} onClick={() => onEdit(a)} style={a.includeInNetWorth ? undefined : { opacity: 0.55 }}>
             <span className="badge" style={{ background: 'var(--surface-2)' }}>{KIND_EMOJI[a.kind]}</span>
-            <div className="grow"><div className="title">{a.name}</div><div className="sub">{KIND_LABEL[a.kind]}{a.includeInNetWorth ? '' : ' · excluida'}</div></div>
-            <div className="amount"><Money c={isDebtKind(a.kind) ? -Math.abs(a.balance) : a.balance} /></div>
+            <div className="grow"><div className="title">{a.name}</div><div className="sub">{KIND_LABEL[a.kind]}{a.currency && a.nativeBalance != null && a.currency !== data.settings.currency ? ` · ${formatMoney(a.nativeBalance, a.currency)}` : ''}{a.estimated ? ' · estimado' : ''}{a.includeInNetWorth ? '' : ' · excluida'}</div></div>
+            <div className="amount">{a.estimated ? '~ ' : ''}<Money c={a.balance} /></div>
           </button>
         ))}
       </div>
@@ -74,16 +77,17 @@ function AccountList({ title, list, onEdit }: { title: string; list: Account[]; 
 
 export function Accounts() {
   const nav = useNav();
-  const { data, mode } = useStore();
+  const { data, ledger } = useStore();
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
-  const onEdit = mode === 'local' ? setEditing : accountsReadOnly;
   return (
     <>
-      <Header title="Cuentas" onBack={nav.back} right={mode === 'local' && <button className="icon-btn filled" aria-label="Agregar cuenta" onClick={() => setEditing('new')}>＋</button>} />
-      <AccountList title="Activos" list={data.accounts.filter((a) => !isDebtKind(a.kind))} onEdit={onEdit} />
-      <AccountList title="Deudas" list={data.accounts.filter((a) => isDebtKind(a.kind))} onEdit={onEdit} />
+      <Header title="Cuentas" onBack={nav.back} right={<button className="icon-btn filled" aria-label="Agregar cuenta" onClick={() => setEditing('new')}>＋</button>} />
+      <AccountList title="Activos" list={data.accounts.filter((a) => !isDebtKind(a.kind))} onEdit={setEditing} />
+      <AccountList title="Deudas" list={data.accounts.filter((a) => isDebtKind(a.kind))} onEdit={setEditing} />
       {data.accounts.length === 0 && <Empty emoji="🏦" title="Sin cuentas" />}
-      {editing && <AccountSheet value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && (ledger
+        ? <RemoteAccountSheet ledger={ledger} value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+        : <AccountSheet value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />)}
     </>
   );
 }

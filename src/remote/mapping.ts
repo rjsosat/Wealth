@@ -3,16 +3,21 @@
  * (wealth_*) al modelo AppData. Funciones puras: se prueban sin red.
  */
 import type {
-  Account, AppData, Budget, Category, CategoryGroup, Cents, Goal, ISODate, NetWorthSnapshot, Recurring, Rule, Settings, Transaction,
+  AppData, Budget, Category, CategoryGroup, Cents, Goal, ISODate, Recurring, Rule, Settings, Transaction,
 } from '../model';
-import { addDays, monthOf, shiftMonth, todayISO } from '../lib/dates';
+import { monthOf, shiftMonth, todayISO } from '../lib/dates';
 import { normalizeName } from '../logic/recurring';
-import { isDebtKind } from '../logic/goals';
+import {
+  accountsIn, bookHistory, buildBooks, isIncoming, isTransferType, ledgerAccounts, legsOf, resolveAccount, toAccounts,
+  type AccountSettingsRow, type BalanceRow, type LedgerAccount,
+} from './ledger';
+import type { ReviewRow } from './review';
 
 // ---------- Filas tal como llegan de PostgREST ----------
 export interface TxRow {
   id: string; amount: number | string; currency: string; title: string; description: string | null;
   category_id: string | null; payment_method: string | null; date: string; type: string; confirmation: string | null;
+  bank_ref?: string | null;
 }
 export interface CategoryRow { id: string; name: string; type: string; icon: string | null; color: string | null }
 export interface AccountRow { id: string; name: string; initial_balance: number | string | null; card_last_4: string | null; account_type: string | null }
@@ -28,7 +33,6 @@ export interface GoalRow {
   contributions: { date: ISODate; amount: Cents }[];
 }
 export interface TargetRow { month: string; income_cents: number; bills_cents: number; everything_else_cents: number }
-export interface SnapshotRow { date: string; assets_cents: number; debts_cents: number }
 
 /** Tablas existentes (solo lectura). */
 export interface RemoteRaw {
@@ -45,8 +49,10 @@ export interface RemoteOwned {
   recurring: Recurring[];
   goals: Goal[];
   targets: TargetRow[];
-  snapshots: NetWorthSnapshot[];
   dismissed: string[];
+  accountSettings?: AccountSettingsRow[];
+  balances?: BalanceRow[];
+  dismissedPairs?: string[];
 }
 
 export const DEFAULT_REMOTE_SETTINGS: Settings = { currency: 'PEN', spendLimitMode: 'budget', usdRate: 3.75 };
@@ -62,16 +68,8 @@ export function convert(cents: Cents, currency: string | null | undefined, s: Se
   return cents;
 }
 
-const NEGATIVE_TYPES = new Set(['expense', 'transfer out']);
-const POSITIVE_TYPES = new Set(['income', 'transfer in']);
-
 /** Signo según el tipo: los montos en la base son positivos. */
-export const signFor = (type: string): 1 | -1 => {
-  const t = type.trim().toLowerCase();
-  if (POSITIVE_TYPES.has(t)) return 1;
-  if (NEGATIVE_TYPES.has(t)) return -1;
-  return -1;
-};
+export const signFor = (type: string): 1 | -1 => (isIncoming(type) ? 1 : -1);
 
 const limaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' });
 /** Fecha local de Lima (UTC−5, sin horario de verano) para un timestamptz. */
@@ -83,7 +81,7 @@ export function bankText(row: Pick<TxRow, 'title' | 'description'>): string {
   return (m ? m[1].split(' · ')[0] : row.title).trim() || row.title;
 }
 
-export function mapTransaction(row: TxRow, s: Settings): Transaction {
+export function mapTransaction(row: TxRow, s: Settings, accountId = row.payment_method ?? ''): Transaction {
   const sign = signFor(row.type);
   const original = sign * Math.abs(toCents(row.amount));
   const currency = (row.currency || s.currency).toUpperCase();
@@ -94,9 +92,9 @@ export function mapTransaction(row: TxRow, s: Settings): Transaction {
     name: row.title,
     originalName: bankText(row),
     amount: convert(original, currency, s),
-    accountId: row.payment_method ?? '',
+    accountId,
     categoryId: row.category_id ?? 'uncategorized',
-    ignored: conf === 'hidden' ? 'everything' : 'none',
+    ignored: conf === 'hidden' || isTransferType(row.type) ? 'everything' : 'none',
     pending: conf === 'pending' || conf === 'unconfirmed' ? true : undefined,
     ...(currency !== s.currency ? { currency, originalAmount: original } : {}),
   };
@@ -136,23 +134,6 @@ export function mapCategory(row: CategoryRow, i: number): Category {
 
 const UNCATEGORIZED: Category = { id: 'uncategorized', name: 'Sin categoría', emoji: '❔', color: '#8a8f98', group: 'spending', includeInSpending: true };
 
-// ---------- Cuentas ----------
-const KIND: Record<string, Account['kind']> = { debit: 'checking', credit: 'credit', savings: 'savings' };
-export const accountCurrency = (name: string) => (/\bUSD\b|\$/i.test(name) ? 'USD' : null);
-
-/** Saldo calculado = saldo inicial + movimientos de la cuenta (ya convertidos). */
-export function mapAccounts(rows: AccountRow[], txns: Transaction[], s: Settings): Account[] {
-  const sums = new Map<string, Cents>();
-  for (const t of txns) sums.set(t.accountId, (sums.get(t.accountId) ?? 0) + t.amount);
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.card_last_4 && !r.name.includes(r.card_last_4) ? `${r.name} ·${r.card_last_4}` : r.name,
-    kind: KIND[(r.account_type ?? '').toLowerCase()] ?? 'other',
-    balance: convert(toCents(r.initial_balance), accountCurrency(r.name) ?? s.currency, s) + (sums.get(r.id) ?? 0),
-    includeInNetWorth: true,
-  }));
-}
-
 // ---------- Presupuestos ----------
 /** Límites mensuales por categoría (tabla existente) + metas de ingreso/facturas del mes (tabla propia). */
 export function mapBudgets(rows: BudgetRow[], targets: TargetRow[], months: string[], s: Settings): Budget[] {
@@ -173,53 +154,37 @@ export const mapRule = (r: RuleRow, i: number): Rule => ({
   actions: { rename: r.mapped_title || undefined, categoryId: r.mapped_category_id ?? undefined },
 });
 
-// ---------- Historial de patrimonio ----------
-/**
- * Serie semanal derivada de los movimientos (saldo de cada cuenta al cierre de cada semana),
- * completada con los snapshots guardados, que tienen prioridad en su fecha.
- */
-export function deriveNetWorthHistory(accounts: Account[], txns: Transaction[], stored: NetWorthSnapshot[], today: ISODate, weeks = 26): NetWorthSnapshot[] {
-  const kinds = new Map(accounts.map((a) => [a.id, a.kind]));
-  const balances = new Map(accounts.map((a) => [a.id, a.balance]));
-  const sorted = [...txns].sort((a, b) => b.date.localeCompare(a.date));
-  const out: NetWorthSnapshot[] = [];
-  let i = 0;
-  for (let w = 0; w <= weeks; w++) {
-    const date = addDays(today, -7 * w);
-    // Revierte los movimientos posteriores a `date` para obtener el saldo en esa fecha.
-    while (i < sorted.length && sorted[i].date > date) {
-      const t = sorted[i++];
-      if (balances.has(t.accountId)) balances.set(t.accountId, balances.get(t.accountId)! - t.amount);
-    }
-    let assets = 0;
-    let debts = 0;
-    for (const [id, bal] of balances) {
-      const k = kinds.get(id)!;
-      if (isDebtKind(k)) debts += Math.max(0, -bal); else assets += bal;
-    }
-    out.push({ date, assets, debts });
-  }
-  const byDate = new Map(out.map((s) => [s.date, s]));
-  for (const s of stored) byDate.set(s.date, s);
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-}
-
 // ---------- Composición ----------
 export const matchKeyOf = (t: Pick<Transaction, 'originalName' | 'name' | 'amount'>) =>
   `${normalizeName(t.originalName || t.name)}|${t.amount < 0 ? '-' : '+'}`;
 
+/** Filas con su cuenta ya identificada, listas para editar y revisar. */
+export function resolveRows(raw: RemoteRaw, owned: RemoteOwned): { rows: ReviewRow[]; accounts: LedgerAccount[] } {
+  const accounts = ledgerAccounts(raw.accounts, owned.accountSettings ?? [], owned.settings.currency ?? 'PEN');
+  const cardCategories = new Set(raw.categories.filter((c) => isCardPayment(c.name)).map((c) => c.id));
+  const rows = raw.transactions.map((r) => {
+    const cardPayment = !!r.category_id && cardCategories.has(r.category_id);
+    return { ...r, cardPayment, accountId: resolveAccount(r, accounts, cardPayment)?.id ?? '' };
+  });
+  return { rows, accounts };
+}
+
+export const mentionedAccounts = (r: TxRow, accounts: LedgerAccount[]) => accountsIn(`${r.description ?? ''} ${r.title}`, accounts);
+
 export function composeAppData(raw: RemoteRaw, owned: RemoteOwned, today: ISODate = todayISO()): AppData {
   const s = { ...DEFAULT_REMOTE_SETTINGS, ...owned.settings };
   const recByKey = new Map(owned.recurring.filter((r) => r.matchKey).map((r) => [r.matchKey!, r.id]));
-  const transactions = raw.transactions
-    .map((row) => mapTransaction(row, s))
+  const { rows, accounts: ledger } = resolveRows(raw, { ...owned, settings: s });
+  const books = buildBooks(ledger, rows.flatMap((r) => legsOf(r, ledger, r.cardPayment)), owned.balances ?? [], s);
+  const transactions = rows
+    .map((row) => mapTransaction(row, s, row.accountId))
     .map((t) => {
       const recurringId = recByKey.get(matchKeyOf(t));
       return recurringId ? { ...t, recurringId } : t;
     })
     .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
   const categories = [...raw.categories.map(mapCategory), UNCATEGORIZED];
-  const accounts = mapAccounts(raw.accounts, transactions, s);
+  const accounts = toAccounts(books, s);
   const first = transactions.length ? monthOf(transactions[transactions.length - 1].date) : monthOf(today);
   const months: string[] = [];
   for (let m = first; m <= shiftMonth(monthOf(today), 1); m = shiftMonth(m, 1)) months.push(m);
@@ -232,7 +197,7 @@ export function composeAppData(raw: RemoteRaw, owned: RemoteOwned, today: ISODat
     budgets: mapBudgets(raw.budgets, owned.targets, months, s),
     rules: raw.rules.map(mapRule),
     goals: owned.goals,
-    snapshots: deriveNetWorthHistory(accounts, transactions, owned.snapshots, today),
+    snapshots: bookHistory(books, s, today),
     settings: s,
     dismissedRecurring: owned.dismissed,
   };
@@ -256,4 +221,3 @@ export const goalFromRow = (g: GoalRow): Goal => ({
 export const goalToRow = (g: Goal) => ({
   id: g.id, name: g.name, emoji: g.emoji, target_cents: g.target, saved_cents: g.saved, target_date: g.targetDate ?? null, contributions: g.contributions,
 });
-export const snapshotFromRow = (s: SnapshotRow): NetWorthSnapshot => ({ date: s.date, assets: Number(s.assets_cents), debts: Number(s.debts_cents) });

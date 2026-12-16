@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bankText, composeAppData, convert, DEFAULT_REMOTE_SETTINGS, deriveNetWorthHistory, mapBudgets, mapCategory, mapTransaction,
+  bankText, composeAppData, convert, DEFAULT_REMOTE_SETTINGS, mapBudgets, mapCategory, mapTransaction,
   signFor, toLimaDate, type RemoteOwned, type RemoteRaw, type TxRow,
 } from './mapping';
 
@@ -66,21 +66,21 @@ describe('composición', () => {
     budgets: [],
     rules: [{ id: 'r', match_pattern: 'IZI*YOPO', mapped_title: 'Yopo', mapped_category_id: 'cat-2' }],
   };
-  const owned: RemoteOwned = { settings: S, recurring: [], goals: [], targets: [], snapshots: [], dismissed: [] };
+  const owned: RemoteOwned = { settings: S, recurring: [], goals: [], targets: [], dismissed: [] };
 
   it('calcula saldos de cuentas desde los movimientos', () => {
     const d = composeAppData(raw, owned, '2026-11-22');
     expect(d.accounts.find((a) => a.id === 'deb')).toMatchObject({ kind: 'checking', balance: 110000 });
-    expect(d.accounts.find((a) => a.id === 'card')).toMatchObject({ kind: 'credit', balance: -5000, name: 'Amex ·0000' });
+    expect(d.accounts.find((a) => a.id === 'card')).toMatchObject({ kind: 'credit', balance: -5000, name: 'Amex', estimated: true });
     expect(d.rules[0]).toMatchObject({ match: { nameContains: 'IZI*YOPO' }, actions: { rename: 'Yopo', categoryId: 'cat-2' } });
     expect(d.categories.some((c) => c.id === 'uncategorized')).toBe(true);
     expect(d.budgets.some((b) => b.month === '2026-12')).toBe(true);
   });
   it('reconstruye el patrimonio hacia atrás', () => {
     const d = composeAppData(raw, owned, '2026-11-22');
-    const hist = deriveNetWorthHistory(d.accounts, d.transactions, [], '2026-11-22', 4);
+    const hist = d.snapshots;
     expect(hist.at(-1)).toEqual({ date: '2026-11-22', assets: 110000, debts: 5000 });
     // Antes del 1/11 no había sueldo ni compra.
-    expect(hist[0]).toEqual({ date: '2026-10-25', assets: 10000, debts: 0 });
+    expect(hist.find((h) => h.date === '2026-10-25')).toEqual({ date: '2026-10-25', assets: 10000, debts: 0 });
   });
 });

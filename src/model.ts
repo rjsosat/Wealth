@@ -18,6 +18,11 @@ export interface Account {
   kind: AccountKind;
   balance: Cents;
   includeInNetWorth: boolean;
+  /** Moneda propia de la cuenta y saldo en ella (balance ya está en la moneda de la app). */
+  currency?: string;
+  nativeBalance?: Cents;
+  /** true mientras el usuario no haya confirmado el saldo real. */
+  estimated?: boolean;
 }
 
 export interface Category {

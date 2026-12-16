@@ -4,16 +4,14 @@ import { useLookups, useStore } from '../store/store';
 import { useNav } from '../ui/nav';
 import { CatBadge, Empty, Header, Money } from '../ui/kit';
 import { dayLabel, monthLabel, monthRange, inRange } from '../lib/dates';
-import { AddTransactionSheet } from './TransactionSheet';
 
 const PAGE = 80;
 
 export function Transactions() {
-  const { data, today, mode } = useStore();
+  const { data, today } = useStore();
   const { cat, acc } = useLookups();
   const nav = useNav();
   const f = nav.txnFilter;
-  const [adding, setAdding] = useState(false);
   const [limit, setLimit] = useState(PAGE);
 
   const list = useMemo(() => {
@@ -38,7 +36,8 @@ export function Transactions() {
     const out: { date: string; items: Transaction[]; total: number }[] = [];
     for (const t of list.slice(0, limit)) {
       const g = out[out.length - 1];
-      if (g && g.date === t.date) { g.items.push(t); g.total += t.amount; } else out.push({ date: t.date, items: [t], total: t.amount });
+      const counted = t.ignored === 'everything' ? 0 : t.amount;
+      if (g && g.date === t.date) { g.items.push(t); g.total += counted; } else out.push({ date: t.date, items: [t], total: counted });
     }
     return out;
   }, [list, limit]);
@@ -50,7 +49,7 @@ export function Transactions() {
 
   return (
     <>
-      <Header title="Movimientos" right={mode === 'local' && <button className="icon-btn filled" aria-label="Agregar movimiento" onClick={() => setAdding(true)}>＋</button>} />
+      <Header title="Movimientos" right={<button className="icon-btn filled" aria-label="Agregar movimiento" onClick={nav.addTxn}>＋</button>} />
       <input className="search" type="search" placeholder="Buscar" value={f.query ?? ''} enterKeyHint="search"
         onChange={(e) => nav.setTxnFilter({ ...f, query: e.target.value })} />
       <div className="chips">
@@ -88,7 +87,6 @@ export function Transactions() {
         </div>
       ))}
       {list.length > limit && <button className="btn secondary" style={{ marginTop: 12 }} onClick={() => setLimit((l) => l + PAGE)}>Mostrar más</button>}
-      {adding && <AddTransactionSheet onClose={() => setAdding(false)} />}
     </>
   );
 }

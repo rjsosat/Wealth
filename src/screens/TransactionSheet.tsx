@@ -11,7 +11,7 @@ import { dayLabel } from '../lib/dates';
 type Mode = 'view' | 'category' | 'split' | 'rule';
 
 export function TransactionSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data, today, actions, mode: storeMode } = useStore();
+  const { data, today, actions } = useStore();
   const { cat, acc, rec } = useLookups();
   const money = useMoney();
   const t = data.transactions.find((x) => x.id === id);
@@ -23,34 +23,6 @@ export function TransactionSheet({ id, onClose }: { id: string; onClose: () => v
   const c = cat.get(t.categoryId);
   const children = data.transactions.filter((x) => x.splitParentId === t.id);
   const r = t.recurringId ? rec.get(t.recurringId) : undefined;
-
-  if (storeMode === 'remote') {
-    const detail = (label: string, value: string) => (
-      <div className="row"><div className="grow"><div className="sub">{label}</div><div className="title">{value}</div></div></div>
-    );
-    return (
-      <Sheet title="Movimiento" onClose={onClose}>
-        <div style={{ textAlign: 'center', margin: '8px 0 18px' }}>
-          <CatBadge cat={c} size={56} />
-          <div className={`big ${t.amount > 0 ? 'pos' : ''}`} style={{ marginTop: 10 }}><Money c={t.amount} sign /></div>
-          {t.currency && t.originalAmount != null && (
-            <div className="small muted">
-              Original: {new Intl.NumberFormat('es-419', { style: 'currency', currency: t.currency }).format(t.originalAmount / 100)} · convertido a {data.settings.currency}
-            </div>
-          )}
-          <div className="muted">{dayLabel(t.date, today)} · {acc.get(t.accountId)?.name ?? 'Sin cuenta'}</div>
-        </div>
-        <div className="card flush">
-          {detail('Nombre', t.name)}
-          {t.originalName !== t.name && detail('Texto del banco', t.originalName)}
-          {detail('Categoría', `${c?.emoji ?? ''} ${c?.name ?? 'Sin categoría'}`)}
-          {detail('Incluido en', t.ignored === 'everything' ? 'Oculto (no cuenta en totales)' : t.ignored === 'budget' ? 'Fuera del presupuesto' : 'Todo')}
-          {r && detail('Recurrente', `${r.name} · ${money(monthlyEquivalent(r.amount, r.frequency), { whole: true })}/mes`)}
-        </div>
-        <p className="small faint" style={{ textAlign: 'center' }}>Solo lectura: los movimientos vienen de tu base de Supabase.</p>
-      </Sheet>
-    );
-  }
 
   if (mode === 'category') {
     return (

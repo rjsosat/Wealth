@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useLookups, useStore } from '../store/store';
 import { useNav } from '../ui/nav';
+import { useReview } from './Review';
 import { Card, CatBadge, Header, Money, Progress, useMoney } from '../ui/kit';
 import { LineChart, PaceChart } from '../ui/charts';
 import { computePace, leftToSpend, PACE_LABEL } from '../logic/pace';
@@ -10,7 +11,8 @@ import { occurrencesBetween } from '../logic/recurring';
 import { addDays, dayLabel, monthLabel, monthOf, monthRange } from '../lib/dates';
 
 export function Home() {
-  const { data, today } = useStore();
+  const { data, today, ledger } = useStore();
+  const review = useReview(ledger, data.accounts);
   const { cat } = useLookups();
   const nav = useNav();
   const money = useMoney();
@@ -31,6 +33,7 @@ export function Home() {
       .slice(0, 5);
   }, [data.recurring, today]);
   const nw = netWorth(data.accounts);
+  const estimated = data.accounts.filter((a) => a.estimated && a.includeInNetWorth).length;
   const history = data.snapshots.slice(-12).map((s) => ({ x: s.date, v: s.assets - s.debts }));
 
   const hour = new Date().getHours();
@@ -38,7 +41,23 @@ export function Home() {
 
   return (
     <>
-      <Header title={greeting} />
+      <Header title={greeting} right={<button className="icon-btn filled" aria-label="Agregar movimiento" onClick={nav.addTxn}>＋</button>} />
+      <Card title="Lo que tienes a tu nombre" action={<button className="link" onClick={() => nav.open('networth')}>Ver cuentas</button>}>
+        <div className="big">{estimated ? '~ ' : ''}<Money c={nw.net} whole /></div>
+        <div className="small muted">Tienes <Money c={nw.assets} whole /> · Debes <Money c={nw.debts} whole /></div>
+        <LineChart points={history} height={70} />
+        {estimated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>Es un estimado: falta confirmar el saldo de {estimated} cuenta{estimated === 1 ? '' : 's'}.</p>}
+      </Card>
+      {review && review.total > 0 && (
+        <Card>
+          <button className="row" style={{ padding: 0, minHeight: 0 }} onClick={() => nav.open('review')}>
+            <span className="badge" style={{ background: 'color-mix(in srgb, var(--warn) 18%, transparent)' }}>📝</span>
+            <div className="grow"><div className="title">{review.total} por revisar</div>
+              <div className="sub">{[review.balances.length && `${review.balances.length} saldos`, review.pending.length && `${review.pending.length} categorías`, review.duplicates.length && `${review.duplicates.length} duplicados`].filter(Boolean).join(' · ')}</div></div>
+            <span className="chev">›</span>
+          </button>
+        </Card>
+      )}
       <Card>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
@@ -94,12 +113,6 @@ export function Home() {
             <div className="amount"><Money c={t.amount} /></div>
           </button>
         ))}
-      </Card>
-
-      <Card title="Patrimonio neto" action={<button className="link" onClick={() => nav.open('networth')}>Ver</button>}>
-        <div className="big" style={{ fontSize: 28 }}><Money c={nw.net} whole /></div>
-        <div className="small muted">Activos <Money c={nw.assets} whole /> · Deudas <Money c={nw.debts} whole /></div>
-        <LineChart points={history} height={70} />
       </Card>
 
       {data.goals.length > 0 && (

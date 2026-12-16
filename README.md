@@ -2,17 +2,19 @@
 
 Gastos, presupuesto con ahorro residual, ritmo y proyección de gasto, recurrentes (con detección automática y calendario), reglas de movimientos, patrimonio neto y metas.
 
-- **Datos locales:** todo se guarda en el dispositivo (IndexedDB). No hay backend ni cuentas.
-- **Primer arranque:** carga datos de ejemplo ficticios. Para empezar con tus propios datos, ve a *Más → Ajustes y datos → Borrar todos los datos*.
 
 ## Conexión con Supabase
 Si `.env.local` define `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY`, la app pide iniciar sesión y usa el proyecto **Wealth** de Supabase en lugar de los datos locales.
 
-- **Solo lectura:** `transactions`, `categories`, `accounts`, `budgets` y `categorization_rules`. Wealth no las modifica, así que el importador existente sigue funcionando igual. Sin las variables de entorno, la app vuelve al modo local.
-- **Lectura y escritura** (propias de Wealth, con RLS por usuario): `wealth_settings`, `wealth_recurring`, `wealth_dismissed_recurring`, `wealth_goals`, `wealth_budget_targets` y `wealth_networth_snapshots`.
-- **Conversión de moneda:** los movimientos en USD se convierten a PEN con un tipo de cambio fijo que se edita en *Ajustes*.
-- **Pago de tarjeta:** la categoría "Pago Tarjeta" se trata como transferencia, porque las compras ya cuentan en la tarjeta.
-- **Saldos de cuentas:** se calculan como `initial_balance` + los movimientos de cada cuenta.
+Sin esas variables, la app funciona en modo local con datos de ejemplo.
+
+- **Movimientos:** se registran, editan y eliminan en `transactions`. Lo eliminado pasa por `wealth_deleted_transactions`, así que se puede deshacer.
+- **Cuentas:** el saldo parte del último saldo real confirmado (`wealth_account_balances`) y suma los movimientos posteriores. Sin confirmar, se muestra como estimado (~).
+- **Transferencias:** son dos filas, `Transfer Out` y `Transfer In`. No cuentan como gasto ni ingreso.
+- **Pago de tarjeta:** es una sola fila que baja la cuenta y la deuda de la tarjeta a la vez.
+- **Filas sin cuenta:** si el importador guarda un texto libre, la cuenta se reconoce por los últimos dígitos (`accounts.card_last_4` y `wealth_account_settings.aliases`).
+- **Por revisar:** sugiere categorías, duplicados y transferencias. Nada se cambia sin confirmación.
+- **Moneda:** USD se convierte a PEN con el tipo de cambio de *Ajustes*.
 
 ## Desarrollo
 ```bash

@@ -3,7 +3,7 @@ import type { Category, Cents, MonthKey } from '../model';
 import { formatMoney, parseMoney, type MoneyOpts } from '../lib/money';
 import { monthLabel, shiftMonth } from '../lib/dates';
 import { useStore } from '../store/store';
-import { registerToastHost, toast } from './toast';
+import { dismissToast, registerToastHost, toast, type ToastMessage } from './toast';
 
 export function Money({ c, className = '', ...opts }: { c: Cents; className?: string } & MoneyOpts) {
   const { data } = useStore();
@@ -152,7 +152,12 @@ export function CategoryPicker({ value, onPick, filter }: { value?: string; onPi
 
 export { toast };
 export function ToastHost() {
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<ToastMessage | null>(null);
   useEffect(() => { registerToastHost(setMsg); return () => registerToastHost(null); }, []);
-  return msg ? <div className="toast" role="status">{msg}</div> : null;
+  return msg ? (
+    <div className="toast" role="status">
+      {msg.text}
+      {msg.action && <button onClick={() => { msg.action!.run(); dismissToast(); }}>{msg.action.label}</button>}
+    </div>
+  ) : null;
 }

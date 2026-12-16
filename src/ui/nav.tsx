@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { MonthKey } from '../model';
 
 export type Tab = 'home' | 'spending' | 'transactions' | 'recurring' | 'more';
-export type Page = 'budget' | 'networth' | 'goals' | 'rules' | 'accounts' | 'settings';
+export type Page = 'budget' | 'networth' | 'goals' | 'rules' | 'accounts' | 'settings' | 'review';
 
 export interface TxnFilter {
   query?: string;
@@ -20,6 +20,8 @@ export interface Nav {
   back(): void;
   page: Page | null;
   openTxn(id: string): void;
+  /** Abre el formulario de alta. */
+  addTxn(): void;
   showTransactions(f: TxnFilter): void;
   txnFilter: TxnFilter;
   setTxnFilter(f: TxnFilter): void;

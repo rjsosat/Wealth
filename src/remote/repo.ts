@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Budget, Goal, NetWorthSnapshot, Recurring, Settings } from '../model';
+import type { Budget, Goal, Recurring, Settings } from '../model';
+import type { AccountSettingsRow, BalanceRow } from './ledger';
 import {
-  DEFAULT_REMOTE_SETTINGS, goalFromRow, goalToRow, recurringFromRow, recurringToRow, snapshotFromRow,
+  DEFAULT_REMOTE_SETTINGS, goalFromRow, goalToRow, recurringFromRow, recurringToRow,
   type AccountRow, type BudgetRow, type CategoryRow, type GoalRow, type RecurringRow, type RemoteOwned, type RemoteRaw,
-  type RuleRow, type SnapshotRow, type TargetRow, type TxRow,
+  type RuleRow, type TargetRow, type TxRow,
 } from './mapping';
 
 const PAGE = 1000;
@@ -20,8 +21,8 @@ async function fetchAll<T>(db: SupabaseClient, table: string, columns: string, o
 }
 
 export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; owned: RemoteOwned }> {
-  const [transactions, categories, accounts, budgets, rules, settings, recurring, goals, targets, snapshots, dismissed] = await Promise.all([
-    fetchAll<TxRow>(db, 'transactions', 'id,amount,currency,title,description,category_id,payment_method,date,type,confirmation', 'id'),
+  const [transactions, categories, accounts, budgets, rules, settings, recurring, goals, targets, dismissed, accountSettings, balances, dismissedPairs] = await Promise.all([
+    fetchAll<TxRow>(db, 'transactions', 'id,amount,currency,title,description,category_id,payment_method,date,type,confirmation,bank_ref', 'id'),
     fetchAll<CategoryRow>(db, 'categories', 'id,name,type,icon,color', 'name'),
     fetchAll<AccountRow>(db, 'accounts', 'id,name,initial_balance,card_last_4,account_type', 'name'),
     fetchAll<BudgetRow>(db, 'budgets', 'id,category_id,limit_amount,currency,period', 'id'),
@@ -30,8 +31,10 @@ export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; 
     fetchAll<RecurringRow>(db, 'wealth_recurring', '*', 'created_at'),
     fetchAll<GoalRow>(db, 'wealth_goals', '*', 'created_at'),
     fetchAll<TargetRow>(db, 'wealth_budget_targets', 'month,income_cents,bills_cents,everything_else_cents', 'month'),
-    fetchAll<SnapshotRow>(db, 'wealth_networth_snapshots', 'date,assets_cents,debts_cents', 'date'),
     fetchAll<{ match_key: string }>(db, 'wealth_dismissed_recurring', 'match_key', 'match_key'),
+    fetchAll<AccountSettingsRow>(db, 'wealth_account_settings', 'account_id,currency,include_in_net_worth,aliases', 'account_id'),
+    fetchAll<BalanceRow>(db, 'wealth_account_balances', 'account_id,balance_at,balance_cents', 'balance_at'),
+    fetchAll<{ pair_key: string }>(db, 'wealth_dismissed_duplicates', 'pair_key', 'pair_key'),
   ]);
   return {
     raw: { transactions, categories, accounts, budgets, rules },
@@ -40,15 +43,17 @@ export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; 
       recurring: recurring.map(recurringFromRow),
       goals: goals.map(goalFromRow),
       targets: targets.map((t) => ({ ...t, income_cents: Number(t.income_cents), bills_cents: Number(t.bills_cents), everything_else_cents: Number(t.everything_else_cents) })),
-      snapshots: snapshots.map(snapshotFromRow),
       dismissed: dismissed.map((d) => d.match_key),
+      accountSettings,
+      balances,
+      dismissedPairs: dismissedPairs.map((d) => d.pair_key),
     },
   };
 }
 
 const check = ({ error }: { error: { message: string } | null }) => { if (error) throw new Error(error.message); };
 
-/** Escrituras: solo tablas propias de la app (wealth_*). Las tablas existentes no se tocan. */
+/** Escrituras en las tablas propias de la app (wealth_*). Los movimientos se editan en editing.ts. */
 export const writes = (db: SupabaseClient) => ({
   saveSettings: async (s: Settings) => check(await db.from('wealth_settings').upsert({ data: s, updated_at: new Date().toISOString() })),
   upsertRecurring: async (rs: Recurring[], categoryIds: Set<string>) =>
@@ -59,8 +64,5 @@ export const writes = (db: SupabaseClient) => ({
   deleteGoal: async (id: string) => check(await db.from('wealth_goals').delete().eq('id', id)),
   saveTargets: async (b: Budget) => check(await db.from('wealth_budget_targets').upsert({
     month: b.month, income_cents: b.income, bills_cents: b.bills, everything_else_cents: b.everythingElse,
-  })),
-  saveSnapshot: async (s: NetWorthSnapshot) => check(await db.from('wealth_networth_snapshots').upsert({
-    date: s.date, assets_cents: s.assets, debts_cents: s.debts,
   })),
 });
