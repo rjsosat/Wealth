@@ -25,9 +25,13 @@ export function Header({ title, onBack, right, sub }: { title: string; onBack?: 
   );
 }
 
-export function Card({ title, action, children, flush }: { title?: string; action?: ReactNode; children: ReactNode; flush?: boolean }) {
+/** Con `onOpen`, toda la tarjeta abre algo: un botón real la cubre y `action` queda por encima, sin anidar botones. */
+export function Card({ title, action, children, flush, onOpen, openLabel }: {
+  title?: string; action?: ReactNode; children: ReactNode; flush?: boolean; onOpen?: () => void; openLabel?: string;
+}) {
   return (
-    <section className={`card${flush ? ' flush' : ''}`}>
+    <section className={`card${flush ? ' flush' : ''}${onOpen ? ' tappable' : ''}`}>
+      {onOpen && <button type="button" className="card-open" aria-label={openLabel ?? title} onClick={onOpen} />}
       {title && <div className="card-title" style={flush ? { padding: '12px 16px 0' } : undefined}><h2>{title}</h2>{action}</div>}
       {children}
     </section>

@@ -45,7 +45,7 @@ export function Home() {
   return (
     <>
       <Header title={greeting} right={<button className="icon-btn filled" aria-label="Agregar movimiento" onClick={nav.addTxn}>＋</button>} />
-      <Card title="Lo que tienes a tu nombre" action={<button className="link" aria-pressed={hidden} onClick={toggleHidden}>{hidden ? 'Mostrar' : 'Ocultar'}</button>}>
+      <Card title="Lo que tienes a tu nombre" onOpen={() => nav.open('networth')} openLabel="Lo que tienes a tu nombre: ver cuentas" action={<button className="link" aria-pressed={hidden} onClick={toggleHidden}>{hidden ? 'Mostrar' : 'Ocultar'}</button>}>
         {hidden ? (
           <>
             <div className="big" aria-label="Total oculto">***</div>
@@ -59,7 +59,6 @@ export function Home() {
             {estimated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>Es un estimado: falta confirmar el saldo de {estimated} cuenta{estimated === 1 ? '' : 's'}.</p>}
           </>
         )}
-        <button className="btn secondary" style={{ marginTop: 12 }} onClick={() => nav.open('networth')}>Ver cuentas</button>
       </Card>
       <Card>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
