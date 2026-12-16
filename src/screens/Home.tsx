@@ -1,0 +1,121 @@
+import { useMemo } from 'react';
+import { useLookups, useStore } from '../store/store';
+import { useNav } from '../ui/nav';
+import { Card, CatBadge, Header, Money, Progress, useMoney } from '../ui/kit';
+import { LineChart, PaceChart } from '../ui/charts';
+import { computePace, leftToSpend, PACE_LABEL } from '../logic/pace';
+import { spendByCategory, spendTxns, topCategories } from '../logic/spending';
+import { netWorth, goalProgress } from '../logic/goals';
+import { occurrencesBetween } from '../logic/recurring';
+import { addDays, dayLabel, monthLabel, monthOf, monthRange } from '../lib/dates';
+
+export function Home() {
+  const { data, today } = useStore();
+  const { cat } = useLookups();
+  const nav = useNav();
+  const money = useMoney();
+  const month = monthOf(today);
+
+  const pace = useMemo(() => computePace(data, month, today), [data, month, today]);
+  const left = leftToSpend(pace, false);
+  const top = useMemo(
+    () => topCategories(spendByCategory(spendTxns(data, monthRange(month)), data.categories), 3),
+    [data, month],
+  );
+  const upcoming = useMemo(() => {
+    const until = addDays(today, 7);
+    return data.recurring
+      .filter((r) => r.active)
+      .flatMap((r) => occurrencesBetween(r, addDays(today, -1), until).map((date) => ({ r, date })))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 5);
+  }, [data.recurring, today]);
+  const nw = netWorth(data.accounts);
+  const history = data.snapshots.slice(-12).map((s) => ({ x: s.date, v: s.assets - s.debts }));
+
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
+
+  return (
+    <>
+      <Header title={greeting} />
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <div className="muted small">Gastado en {monthLabel(month, false)}</div>
+            <div className="big"><Money c={pace.actual} whole /></div>
+          </div>
+          <span className={`pill ${pace.status}`}>{PACE_LABEL[pace.status]}</span>
+        </div>
+        <PaceChart pace={pace} />
+        <div className="grid2" style={{ marginTop: 6 }}>
+          <div className="stat">
+            <div className="label">Proyección fin de mes</div>
+            <div className="value"><Money c={pace.projected} whole /></div>
+          </div>
+          <div className="stat">
+            <div className="label">{pace.limitLabel}</div>
+            <div className="value">{pace.limit ? <Money c={pace.limit} whole /> : '—'}</div>
+          </div>
+        </div>
+        {pace.limit > 0 && (
+          <p className="small muted" style={{ margin: '12px 0 0' }}>
+            {left.kind === 'left'
+              ? <>Te quedan <strong>{money(left.remaining, { whole: true })}</strong>{left.perDay != null && <> · {money(left.perDay, { whole: true })} por día</>}.</>
+              : <>Vas <strong className="neg">{money(-left.remaining, { whole: true })}</strong> por encima del límite.</>}
+            {' '}
+            {pace.projected > pace.limit
+              ? <>Al ritmo actual cerrarías {money(pace.projected - pace.limit, { whole: true })} por encima.</>
+              : <>Al ritmo actual te sobrarían {money(pace.limit - pace.projected, { whole: true })}.</>}
+          </p>
+        )}
+        {!pace.limit && (
+          <button className="btn secondary" style={{ marginTop: 12 }} onClick={() => nav.open('budget')}>Crear un presupuesto</button>
+        )}
+      </Card>
+
+      <Card title="Próximos 7 días" flush action={<button className="link" onClick={() => nav.setTab('recurring')}>Ver todo</button>}>
+        {upcoming.length === 0 && <p className="muted small" style={{ padding: '0 16px 8px' }}>No hay cargos recurrentes esta semana.</p>}
+        {upcoming.map(({ r, date }) => (
+          <div className="row" key={`${r.id}${date}`}>
+            <CatBadge cat={cat.get(r.categoryId)} />
+            <div className="grow"><div className="title">{r.name}</div><div className="sub">{dayLabel(date, today)}</div></div>
+            <div className={`amount ${r.amount > 0 ? 'pos' : ''}`}>{r.estimate ? '~ ' : ''}<Money c={r.amount} sign /></div>
+          </div>
+        ))}
+      </Card>
+
+      <Card title="Dónde se va tu dinero" flush action={<button className="link" onClick={() => nav.setTab('spending')}>Detalle</button>}>
+        {top.length === 0 && <p className="muted small" style={{ padding: '0 16px 8px' }}>Aún no hay gastos este mes.</p>}
+        {top.map((t) => (
+          <button className="row" key={t.category.id} onClick={() => nav.showTransactions({ categoryId: t.category.id, month })}>
+            <CatBadge cat={t.category} />
+            <div className="grow"><div className="title">{t.category.name}</div><div className="sub">{t.pct}% del gasto · {t.count} mov.</div></div>
+            <div className="amount"><Money c={t.amount} /></div>
+          </button>
+        ))}
+      </Card>
+
+      <Card title="Patrimonio neto" action={<button className="link" onClick={() => nav.open('networth')}>Ver</button>}>
+        <div className="big" style={{ fontSize: 28 }}><Money c={nw.net} whole /></div>
+        <div className="small muted">Activos <Money c={nw.assets} whole /> · Deudas <Money c={nw.debts} whole /></div>
+        <LineChart points={history} height={70} />
+      </Card>
+
+      {data.goals.length > 0 && (
+        <Card title="Metas" flush action={<button className="link" onClick={() => nav.open('goals')}>Ver</button>}>
+          {data.goals.slice(0, 3).map((g) => (
+            <button className="row" key={g.id} onClick={() => nav.open('goals')}>
+              <span className="badge" style={{ background: 'var(--accent-soft)' }}>{g.emoji}</span>
+              <div className="grow">
+                <div className="title">{g.name}</div>
+                <Progress value={goalProgress(g)} />
+              </div>
+              <div className="amount small"><Money c={g.saved} whole /><div className="faint">de <Money c={g.target} whole /></div></div>
+            </button>
+          ))}
+        </Card>
+      )}
+    </>
+  );
+}

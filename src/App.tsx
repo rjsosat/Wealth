@@ -1,76 +1,83 @@
-import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { supabase } from './lib/supabase';
-import Login from './pages/Login';
-import { Layout } from './components/ui/Layout';
-import { Dashboard } from './pages/Dashboard';
-import { Transactions } from './pages/Transactions';
-import { Settings } from './pages/Settings';
-import { AddTransaction } from './pages/AddTransaction';
-import { EditTransaction } from './pages/EditTransaction';
-import { Budgets } from './pages/Budgets';
-import { Accounts } from './pages/Accounts';
-import { useFinanceStore } from './store/useFinanceStore';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useStore } from './store/store';
+import { NavCtx, type Nav, type Page, type Tab, type TxnFilter } from './ui/nav';
+import { ToastHost } from './ui/kit';
+import { Home } from './screens/Home';
+import { Spending } from './screens/Spending';
+import { Transactions } from './screens/Transactions';
+import { TransactionSheet } from './screens/TransactionSheet';
+import { Recurring } from './screens/Recurring';
+import { Budget } from './screens/Budget';
+import { Accounts, Goals, NetWorth } from './screens/Wealth';
+import { Rules } from './screens/Rules';
+import { More, SettingsScreen } from './screens/More';
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const session = useFinanceStore(state => state.session);
-  if (!session) {
-    return <Navigate to="/login" replace />;
-  }
-  return <>{children}</>;
-}
+const icon = (d: ReactNode) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+);
 
-function App() {
-  const fetchInitialData = useFinanceStore(state => state.fetchInitialData);
-  const setSession = useFinanceStore(state => state.setSession);
-  const session = useFinanceStore(state => state.session);
-  const [isInitializing, setIsInitializing] = useState(true);
+const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
+  { id: 'home', label: 'Inicio', icon: icon(<><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" /></>) },
+  { id: 'spending', label: 'Gastos', icon: icon(<><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M15 3.5A9 9 0 0 1 20.5 9H15z" /></>) },
+  { id: 'transactions', label: 'Movimientos', icon: icon(<><path d="M5 7h14M5 12h14M5 17h9" /></>) },
+  { id: 'recurring', label: 'Recurrentes', icon: icon(<><path d="M20 12a8 8 0 0 1-13.7 5.6M4 12a8 8 0 0 1 13.7-5.6" /><path d="M18 3v4h-4M6 21v-4h4" /></>) },
+  { id: 'more', label: 'Más', icon: icon(<><circle cx="5.5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18.5" cy="12" r="1.3" /></>) },
+];
 
+const PAGES: Record<Page, () => JSX.Element> = {
+  budget: Budget, networth: NetWorth, goals: Goals, rules: Rules, accounts: Accounts, settings: SettingsScreen,
+};
+
+export function App() {
+  const { ready } = useStore();
+  const [tab, setTabState] = useState<Tab>('home');
+  const [page, setPage] = useState<Page | null>(null);
+  const [txnId, setTxnId] = useState<string | null>(null);
+  const [txnFilter, setTxnFilter] = useState<TxnFilter>({});
+  const scroller = useRef<HTMLElement>(null);
+
+  // Integra el gesto/botón "atrás" del sistema con las páginas secundarias.
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setIsInitializing(false);
-      if (session) {
-        fetchInitialData();
-      }
+    const onPop = () => { setTxnId(null); setPage(null); };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const setTab = useCallback((t: Tab) => {
+    setTabState((prev) => {
+      if (prev === t) scroller.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return t;
     });
+    setPage(null);
+  }, []);
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session) {
-        fetchInitialData();
-      }
-    });
+  const nav = useMemo<Nav>(() => ({
+    tab, setTab, page, txnFilter, setTxnFilter,
+    open: (p) => { history.pushState({ p }, ''); setPage(p); },
+    back: () => { if (history.state?.p) history.back(); else setPage(null); },
+    openTxn: (id) => setTxnId(id),
+    showTransactions: (f) => { setTxnFilter(f); setPage(null); setTabState('transactions'); },
+  }), [tab, setTab, page, txnFilter]);
 
-    return () => subscription.unsubscribe();
-  }, [setSession, fetchInitialData]);
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [tab, page]);
 
-  if (isInitializing) {
-    return (
-      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500"></div>
-      </div>
-    );
-  }
+  const Screen = page ? PAGES[page] : { home: Home, spending: Spending, transactions: Transactions, recurring: Recurring, more: More }[tab];
 
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
-      <Routes>
-        <Route path="/login" element={session ? <Navigate to="/" replace /> : <Login />} />
-        <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-          <Route index element={<Dashboard />} />
-          <Route path="transactions" element={<Transactions />} />
-          <Route path="add" element={<AddTransaction />} />
-          <Route path="edit/:id" element={<EditTransaction />} />
-          <Route path="budgets" element={<Budgets />} />
-          <Route path="accounts" element={<Accounts />} />
-          <Route path="settings" element={<Settings />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <NavCtx.Provider value={nav}>
+      <div className="app">
+        <main className="screen" ref={scroller}>{ready ? <Screen /> : <div className="empty">Cargando…</div>}</main>
+        <nav className="tabbar" aria-label="Secciones">
+          {TABS.map((t) => (
+            <button key={t.id} className={`tab${t.id === tab ? ' active' : ''}`} aria-current={t.id === tab ? 'page' : undefined}
+              onClick={() => setTab(t.id)}>
+              {t.icon}<span>{t.label}</span>
+            </button>
+          ))}
+        </nav>
+        {txnId && <TransactionSheet id={txnId} onClose={() => setTxnId(null)} />}
+        <ToastHost />
+      </div>
+    </NavCtx.Provider>
   );
 }
-
-export default App;
