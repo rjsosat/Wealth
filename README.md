@@ -13,6 +13,9 @@ Sin esas variables, la app funciona en modo local con datos de ejemplo.
 - **Transferencias:** son dos filas, `Transfer Out` y `Transfer In`. No cuentan como gasto ni ingreso.
 - **Pago de tarjeta:** es una sola fila que baja la cuenta y la deuda de la tarjeta a la vez.
 - **Filas sin cuenta:** si el importador guarda un texto libre, la cuenta se reconoce por los últimos dígitos (`accounts.card_last_4` y `wealth_account_settings.aliases`).
+- **Tipos de cuenta:** el tipo elegido en Wealth se guarda en `wealth_account_settings` (`kind`, `subtype`, tasa, línea, días y cuota) y manda sobre `accounts.account_type`, que no se modifica.
+- **Inversiones:** `wealth_investment_days` guarda el valor de cada día y lo aportado (`net_flow`); `wealth_investment_holdings`, las posiciones. El rendimiento descuenta los aportes.
+- **Ventana de pendientes:** al abrir la app muestra los movimientos por confirmar. La ✕ solo la cierra.
 - **Por revisar:** sugiere categorías, duplicados y transferencias. Nada se cambia sin confirmación.
 - **Moneda:** USD se convierte a PEN con el tipo de cambio de *Ajustes*.
 

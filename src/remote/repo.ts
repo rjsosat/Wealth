@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Budget, Goal, Recurring, Settings } from '../model';
-import type { AccountSettingsRow, BalanceRow } from './ledger';
+import type { AccountSettingsRow, BalanceRow, HoldingRow, InvestmentDayRow } from './ledger';
 import {
   DEFAULT_REMOTE_SETTINGS, goalFromRow, goalToRow, recurringFromRow, recurringToRow,
   type AccountRow, type BudgetRow, type CategoryRow, type GoalRow, type RecurringRow, type RemoteOwned, type RemoteRaw,
@@ -9,19 +9,29 @@ import {
 
 const PAGE = 1000;
 
-/** PostgREST limita cada respuesta; pide páginas hasta agotar la tabla. */
+/** PostgREST limita cada respuesta; pide páginas hasta agotar la tabla. `order` debe ser único entre filas para no repetir ni saltar. */
 async function fetchAll<T>(db: SupabaseClient, table: string, columns: string, order: string): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db.from(table).select(columns).order(order, { ascending: true }).range(from, from + PAGE - 1);
+    let query = db.from(table).select(columns);
+    for (const column of order.split(',')) query = query.order(column, { ascending: true });
+    const { data, error } = await query.range(from, from + PAGE - 1);
     if (error) throw new Error(`${table}: ${error.message}`);
     out.push(...((data ?? []) as T[]));
     if (!data || data.length < PAGE) return out;
   }
 }
 
+/** Posiciones recientes: basta con las últimas fotos, no con todo el historial. */
+async function fetchHoldings(db: SupabaseClient): Promise<HoldingRow[]> {
+  const { data, error } = await db.from('wealth_investment_holdings').select('account_id,date,symbol,name,quantity,price,value,cost')
+    .order('date', { ascending: false }).limit(500);
+  if (error) throw new Error(`wealth_investment_holdings: ${error.message}`);
+  return (data ?? []) as HoldingRow[];
+}
+
 export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; owned: RemoteOwned }> {
-  const [transactions, categories, accounts, budgets, rules, settings, recurring, goals, targets, dismissed, accountSettings, balances, dismissedPairs] = await Promise.all([
+  const [transactions, categories, accounts, budgets, rules, settings, recurring, goals, targets, dismissed, accountSettings, balances, dismissedPairs, investmentDays, holdings] = await Promise.all([
     fetchAll<TxRow>(db, 'transactions', 'id,amount,currency,title,description,category_id,payment_method,date,type,confirmation,bank_ref', 'id'),
     fetchAll<CategoryRow>(db, 'categories', 'id,name,type,icon,color', 'name'),
     fetchAll<AccountRow>(db, 'accounts', 'id,name,initial_balance,card_last_4,account_type', 'name'),
@@ -32,9 +42,11 @@ export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; 
     fetchAll<GoalRow>(db, 'wealth_goals', '*', 'created_at'),
     fetchAll<TargetRow>(db, 'wealth_budget_targets', 'month,income_cents,bills_cents,everything_else_cents', 'month'),
     fetchAll<{ match_key: string }>(db, 'wealth_dismissed_recurring', 'match_key', 'match_key'),
-    fetchAll<AccountSettingsRow>(db, 'wealth_account_settings', 'account_id,currency,include_in_net_worth,aliases', 'account_id'),
-    fetchAll<BalanceRow>(db, 'wealth_account_balances', 'account_id,balance_at,balance_cents', 'balance_at'),
+    fetchAll<AccountSettingsRow>(db, 'wealth_account_settings', 'account_id,currency,include_in_net_worth,aliases,kind,subtype,annual_rate,credit_limit_cents,closing_day,payment_day,monthly_payment_cents', 'account_id'),
+    fetchAll<BalanceRow>(db, 'wealth_account_balances', 'account_id,balance_at,balance_cents', 'balance_at,account_id'),
     fetchAll<{ pair_key: string }>(db, 'wealth_dismissed_duplicates', 'pair_key', 'pair_key'),
+    fetchAll<InvestmentDayRow>(db, 'wealth_investment_days', 'account_id,date,value,cash,net_flow,captured_at', 'date,account_id'),
+    fetchHoldings(db),
   ]);
   return {
     raw: { transactions, categories, accounts, budgets, rules },
@@ -46,6 +58,8 @@ export async function loadRemote(db: SupabaseClient): Promise<{ raw: RemoteRaw; 
       dismissed: dismissed.map((d) => d.match_key),
       accountSettings,
       balances,
+      investmentDays,
+      holdings,
       dismissedPairs: dismissedPairs.map((d) => d.pair_key),
     },
   };

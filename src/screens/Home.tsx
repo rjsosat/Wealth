@@ -49,12 +49,12 @@ export function Home() {
         {hidden ? (
           <>
             <div className="big" aria-label="Total oculto">***</div>
-            <div className="small muted">Tienes *** · Debes ***</div>
+            <div className="small muted">Tienes *** · Tarjetas ***</div>
           </>
         ) : (
           <>
             <div className="big">{estimated ? '~ ' : ''}<Money c={nw.net} whole /></div>
-            <div className="small muted">Tienes <Money c={nw.assets} whole /> · Debes <Money c={nw.debts} whole /></div>
+            <div className="small muted">Tienes <Money c={nw.assets} whole /> · Tarjetas <Money c={nw.cards} whole />{nw.loans > 0 && <> · Préstamos <Money c={nw.loans} whole /></>}</div>
             <LineChart points={history} height={70} />
             {estimated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>Es un estimado: falta confirmar el saldo de {estimated} cuenta{estimated === 1 ? '' : 's'}.</p>}
           </>

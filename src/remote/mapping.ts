@@ -7,9 +7,10 @@ import type {
 } from '../model';
 import { monthOf, shiftMonth, todayISO } from '../lib/dates';
 import { normalizeName } from '../logic/recurring';
+import type { Investment } from '../logic/investments';
 import {
   accountsIn, bookHistory, buildBooks, isIncoming, isTransferType, ledgerAccounts, legsOf, resolveAccount, toAccounts,
-  type AccountSettingsRow, type BalanceRow, type LedgerAccount,
+  type AccountSettingsRow, type BalanceRow, type HoldingRow, type InvestmentDayRow, type LedgerAccount,
 } from './ledger';
 import type { ReviewRow } from './review';
 
@@ -52,6 +53,8 @@ export interface RemoteOwned {
   dismissed: string[];
   accountSettings?: AccountSettingsRow[];
   balances?: BalanceRow[];
+  investmentDays?: InvestmentDayRow[];
+  holdings?: HoldingRow[];
   dismissedPairs?: string[];
 }
 
@@ -169,13 +172,49 @@ export function resolveRows(raw: RemoteRaw, owned: RemoteOwned): { rows: ReviewR
   return { rows, accounts };
 }
 
+const num = (n: number | string | null) => (n == null ? null : Number(n));
+
+/** Historial ascendente y las posiciones del último día guardado de cada cuenta. */
+export function mapInvestments(days: InvestmentDayRow[], holdings: HoldingRow[], balances: BalanceRow[] = []): Record<string, Investment> {
+  const out: Record<string, Investment> = {};
+  const of = (id: string) => (out[id] ??= { days: [], holdings: [] });
+  for (const d of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+    of(d.account_id).days.push({ date: d.date, value: Number(d.value), flow: Number(d.net_flow), cash: num(d.cash) ?? undefined });
+  }
+  // Un saldo guardado después del cierre (p. ej. la rutina nocturna) también vale como valor del día.
+  // Pasada la medianoche corresponde al día que acaba de terminar.
+  const captured = new Map(days.map((d) => [`${d.account_id}|${d.date}`, Date.parse(d.captured_at)]));
+  for (const b of [...balances].sort((x, y) => x.balance_at.localeCompare(y.balance_at))) {
+    const inv = out[b.account_id];
+    if (!inv) continue;
+    const at = Date.parse(b.balance_at);
+    const date = toLimaDate(new Date(at - 3 * 3_600_000).toISOString());
+    if (date < inv.days[0].date || at <= (captured.get(`${b.account_id}|${date}`) ?? 0)) continue;
+    const value = Number(b.balance_cents) / 100;
+    const same = inv.days.find((d) => d.date === date);
+    if (same) same.value = value;
+    else inv.days.push({ date, value, flow: 0, cash: inv.days[inv.days.length - 1].cash });
+    inv.days.sort((x, y) => x.date.localeCompare(y.date));
+  }
+  const latest = new Map<string, string>();
+  for (const h of holdings) if (h.date > (latest.get(h.account_id) ?? '')) latest.set(h.account_id, h.date);
+  for (const h of holdings) {
+    if (h.date !== latest.get(h.account_id)) continue;
+    const inv = of(h.account_id);
+    inv.holdingsDate = h.date;
+    inv.holdings.push({ symbol: h.symbol, name: h.name ?? h.symbol, quantity: Number(h.quantity), price: num(h.price), value: Number(h.value), cost: num(h.cost) });
+  }
+  for (const inv of Object.values(out)) inv.holdings.sort((a, b) => b.value - a.value);
+  return out;
+}
+
 export const mentionedAccounts = (r: TxRow, accounts: LedgerAccount[]) => accountsIn(`${r.description ?? ''} ${r.title}`, accounts);
 
 export function composeAppData(raw: RemoteRaw, owned: RemoteOwned, today: ISODate = todayISO()): AppData {
   const s = { ...DEFAULT_REMOTE_SETTINGS, ...owned.settings };
   const recByKey = new Map(owned.recurring.filter((r) => r.matchKey).map((r) => [r.matchKey!, r.id]));
   const { rows, accounts: ledger } = resolveRows(raw, { ...owned, settings: s });
-  const books = buildBooks(ledger, rows.flatMap((r) => legsOf(r, ledger, r.cardPayment)), owned.balances ?? [], s);
+  const books = buildBooks(ledger, rows.flatMap((r) => legsOf(r, ledger, r.cardPayment)), owned.balances ?? [], s, owned.investmentDays);
   const transactions = rows
     .map((row) => mapTransaction(row, s, row.accountId))
     .map((t) => {
@@ -200,6 +239,7 @@ export function composeAppData(raw: RemoteRaw, owned: RemoteOwned, today: ISODat
     snapshots: bookHistory(books, s, today),
     settings: s,
     dismissedRecurring: owned.dismissed,
+    investments: mapInvestments(owned.investmentDays ?? [], owned.holdings ?? [], owned.balances),
   };
 }
 

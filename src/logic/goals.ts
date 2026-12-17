@@ -21,16 +21,19 @@ export const canWithdraw = (g: Goal, amount: Cents) => amount > 0 && amount <= g
 export const isDebtKind = (k: Account['kind']) => k === 'credit' || k === 'loan';
 
 /** Spec §5.8. */
-export function netWorth(accounts: Account[]): { assets: Cents; debts: Cents; net: Cents } {
+export function netWorth(accounts: Account[]): { assets: Cents; debts: Cents; cards: Cents; loans: Cents; net: Cents } {
   let assets = 0;
-  let debts = 0;
+  let cards = 0;
+  let loans = 0;
   for (const a of accounts) {
     if (!a.includeInNetWorth) continue;
     // Una tarjeta con saldo a favor suma como activo.
-    if (isDebtKind(a.kind) && a.balance < 0) debts -= a.balance;
+    if (a.kind === 'credit' && a.balance < 0) cards -= a.balance;
+    else if (a.kind === 'loan' && a.balance < 0) loans -= a.balance;
     else assets += a.balance;
   }
-  return { assets, debts, net: assets - debts };
+  const debts = cards + loans;
+  return { assets, debts, cards, loans, net: assets - debts };
 }
 
 export function upsertSnapshot(list: NetWorthSnapshot[], snap: NetWorthSnapshot): NetWorthSnapshot[] {

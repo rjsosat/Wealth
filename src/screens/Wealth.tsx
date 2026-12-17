@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Account, AccountKind, Cents, Goal } from '../model';
+import type { Account, AccountKind, AppData, Cents, Goal } from '../model';
 import { uid } from '../model';
 import { useStore } from '../store/store';
 import { useNav } from '../ui/nav';
@@ -8,6 +8,7 @@ import { Card, Empty, Field, Header, Money, MoneyInput, Progress, Segmented, She
 import { LineChart } from '../ui/charts';
 import { canWithdraw, clampGoalTarget, goalProgress, isDebtKind, MAX_GOAL_TARGET, MIN_GOAL_TARGET, netWorth, suggestedMonthly } from '../logic/goals';
 import { formatMoney } from '../lib/money';
+import { estimatedYield, loanPlan, nextMonthDay, typeOf } from '../logic/accounts';
 import { addDays, addMonthsClamped, dayLabel, shortDate } from '../lib/dates';
 
 const KIND_LABEL: Record<AccountKind, string> = {
@@ -28,8 +29,6 @@ export function NetWorth() {
   const pts = data.snapshots.filter((s) => s.date >= since).map((s) => ({ x: s.date, v: s.assets - s.debts }));
   const first = pts[0]?.v ?? nw.net;
   const change = nw.net - first;
-  const assets = data.accounts.filter((a) => !isDebtKind(a.kind));
-  const debts = data.accounts.filter((a) => isDebtKind(a.kind));
 
   return (
     <>
@@ -41,12 +40,12 @@ export function NetWorth() {
         <LineChart points={pts} height={130} />
         <Segmented value={range} onChange={setRange} options={[['3m', '3 meses'], ['6m', '6 meses'], ['all', 'Todo']]} />
         <div className="grid2">
-          <div className="stat"><div className="label">Activos</div><div className="value pos"><Money c={nw.assets} whole /></div></div>
-          <div className="stat"><div className="label">Deudas</div><div className="value neg"><Money c={nw.debts} whole /></div></div>
+          <div className="stat"><div className="label">Tienes</div><div className="value pos"><Money c={nw.assets} whole /></div></div>
+          <div className="stat"><div className="label">Tarjetas</div><div className={`value ${nw.cards ? 'neg' : ''}`}><Money c={nw.cards} whole /></div></div>
+          {nw.loans > 0 && <div className="stat"><div className="label">Préstamos</div><div className="value neg"><Money c={nw.loans} whole /></div></div>}
         </div>
       </Card>
-      <AccountList title="Activos" list={assets} onEdit={setEditing} />
-      <AccountList title="Deudas" list={debts} onEdit={setEditing} />
+      <AccountSections onEdit={setEditing} />
       {mode === 'remote' && data.accounts.some((a) => a.estimated) && <p className="small muted" style={{ textAlign: 'center' }}>Las cuentas con ~ son estimadas. Tócalas para escribir su saldo real.</p>}
       {data.accounts.length === 0 && <Empty emoji="🏦" title="Agrega tus cuentas">Registra saldos de cuentas, tarjetas, préstamos e inversiones.</Empty>}
       {editing && (ledger
@@ -56,17 +55,53 @@ export function NetWorth() {
   );
 }
 
+const SECTIONS: [string, AccountKind[]][] = [
+  ['Tu dinero', ['checking', 'savings', 'cash']],
+  ['Inversiones', ['investment']],
+  ['Otros bienes', ['property', 'other']],
+  ['Tarjetas de crédito', ['credit']],
+  ['Préstamos', ['loan']],
+];
+
+function AccountSections({ onEdit }: { onEdit: (a: Account) => void }) {
+  const { data, ledger } = useStore();
+  const nav = useNav();
+  // Las inversiones abren su página; el resto, su formulario.
+  const open = (a: Account) => (ledger && a.kind === 'investment' ? nav.openInvestment(a.id) : onEdit(a));
+  return <>{SECTIONS.map(([title, kinds]) => <AccountList key={title} title={title} list={data.accounts.filter((a) => kinds.includes(a.kind))} onEdit={open} />)}</>;
+}
+
+/** Lo más útil de cada tipo de cuenta, en una línea. */
+function accountNote(a: Account, data: AppData, today: string): string {
+  const notes = [typeOf(a).label];
+  const cur = a.currency ?? data.settings.currency;
+  const native = a.nativeBalance ?? a.balance;
+  if (cur !== data.settings.currency) notes.push(formatMoney(native, cur));
+  if (a.subtype === 'high_yield' && a.annualRate) notes.push(`${a.annualRate}% · +${formatMoney(estimatedYield(native, a.annualRate).month, cur)}/mes`);
+  if (a.kind === 'credit' && a.creditLimit) notes.push(`usas ${Math.round((Math.max(0, -native) / a.creditLimit) * 100)}%`);
+  if (a.kind === 'loan' && a.monthlyPayment && a.annualRate != null) {
+    const months = loanPlan(-native, a.annualRate, a.monthlyPayment).months;
+    if (months) notes.push(`${months} cuota${months === 1 ? '' : 's'} más`);
+  }
+  if (isDebtKind(a.kind) && a.paymentDay) notes.push(`paga el ${shortDate(nextMonthDay(a.paymentDay, today))}`);
+  if (a.kind === 'investment' && a.balanceDate) notes.push(`al ${shortDate(a.balanceDate)}`);
+  if (a.estimated) notes.push('estimado');
+  if (!a.includeInNetWorth) notes.push('excluida');
+  return notes.join(' · ');
+}
+
 function AccountList({ title, list, onEdit }: { title: string; list: Account[]; onEdit: (a: Account) => void }) {
-  const { data } = useStore();
+  const { data, today } = useStore();
   if (!list.length) return null;
+  const total = list.reduce((sum, a) => sum + (a.includeInNetWorth ? a.balance : 0), 0);
   return (
     <>
-      <div className="section-label">{title}</div>
+      <div className="section-label" style={{ display: 'flex', justifyContent: 'space-between' }}><span>{title}</span><span className="num"><Money c={total} whole /></span></div>
       <div className="card flush">
         {list.map((a) => (
           <button className="row" key={a.id} onClick={() => onEdit(a)} style={a.includeInNetWorth ? undefined : { opacity: 0.55 }}>
-            <span className="badge" style={{ background: 'var(--surface-2)' }}>{KIND_EMOJI[a.kind]}</span>
-            <div className="grow"><div className="title">{a.name}</div><div className="sub">{KIND_LABEL[a.kind]}{a.currency && a.nativeBalance != null && a.currency !== data.settings.currency ? ` · ${formatMoney(a.nativeBalance, a.currency)}` : ''}{a.estimated ? ' · estimado' : ''}{a.kind === 'investment' && a.balanceDate ? ` · valor al ${shortDate(a.balanceDate)}` : ''}{a.includeInNetWorth ? '' : ' · excluida'}</div></div>
+            <span className="badge" style={{ background: 'var(--surface-2)' }}>{typeOf(a).emoji}</span>
+            <div className="grow"><div className="title">{a.name}</div><div className="sub" style={{ whiteSpace: 'normal' }}>{accountNote(a, data, today)}</div></div>
             <div className="amount">{a.estimated ? '~ ' : ''}<Money c={a.balance} /></div>
           </button>
         ))}
@@ -82,8 +117,7 @@ export function Accounts() {
   return (
     <>
       <Header title="Cuentas" onBack={nav.back} right={<button className="icon-btn filled" aria-label="Agregar cuenta" onClick={() => setEditing('new')}>＋</button>} />
-      <AccountList title="Activos" list={data.accounts.filter((a) => !isDebtKind(a.kind))} onEdit={setEditing} />
-      <AccountList title="Deudas" list={data.accounts.filter((a) => isDebtKind(a.kind))} onEdit={setEditing} />
+      <AccountSections onEdit={setEditing} />
       {data.accounts.length === 0 && <Empty emoji="🏦" title="Sin cuentas" />}
       {editing && (ledger
         ? <RemoteAccountSheet ledger={ledger} value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />

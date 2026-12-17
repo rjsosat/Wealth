@@ -10,29 +10,33 @@ import { normalizeName } from '../logic/recurring';
 type Kind = 'Expense' | 'Income' | 'Transfer';
 
 /** Alta y edición de movimientos guardados en Supabase. `id` null = nuevo. */
-export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: string | null; onClose: () => void }) {
+export function LedgerSheet({ ledger, id, onClose, review }: {
+  ledger: Ledger; id: string | null; onClose: () => void;
+  /** Modo "por confirmar": guardar confirma y el siguiente ocupa su lugar. */
+  review?: { count: number; onLater: () => void };
+}) {
   const { data, today } = useStore();
   const { cat } = useLookups();
   const row = id ? ledger.rows.get(id) : undefined;
   const wasTransfer = !!row && isTransferType(row.type);
   const firstAccount = ledger.accounts[0]?.id ?? '';
+  const suggest = useMemo(() => categorySuggester([...ledger.rows.values()], ledger.rules, ledger.categoryIds), [ledger]);
+  const [hint] = useState(() => (review && row && !ledger.categoryIds.has(row.category_id ?? '') ? suggest(row) : null));
 
   const [kind, setKind] = useState<Kind>(!row ? 'Expense' : wasTransfer ? 'Transfer' : isIncoming(row.type) ? 'Income' : 'Expense');
   const [amount, setAmount] = useState<Cents | null>(row ? Math.round(Number(row.amount) * 100) : null);
   const [currency, setCurrency] = useState(row?.currency ?? data.settings.currency);
-  const [title, setTitle] = useState(row?.title ?? '');
+  const [title, setTitle] = useState(hint?.title ?? row?.title ?? '');
   const [accountId, setAccountId] = useState(row ? row.accountId : firstAccount);
   const [otherId, setOtherId] = useState('');
   const [received, setReceived] = useState<Cents | null>(null);
   const [date, setDate] = useState(row ? toLimaDate(row.date) : today);
-  const [categoryId, setCategoryId] = useState(row?.category_id || 'uncategorized');
+  const [categoryId, setCategoryId] = useState(hint?.categoryId ?? (row?.category_id || 'uncategorized'));
   const [touchedCategory, setTouchedCategory] = useState(false);
   const [hidden, setHidden] = useState(row?.confirmation === 'Hidden');
   const [always, setAlways] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const suggest = useMemo(() => categorySuggester([...ledger.rows.values()], ledger.rules, ledger.categoryIds), [ledger]);
 
   if (id && !row) return null;
 
@@ -94,7 +98,7 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
       }
     }
     setBusy(false);
-    if (done) { toast(row ? 'Cambios guardados' : 'Movimiento registrado'); onClose(); }
+    if (done) { toast(review ? (review.count > 1 ? `Confirmado · ${review.count - 1} por confirmar` : 'Todo confirmado') : row ? 'Cambios guardados' : 'Movimiento registrado'); if (!review) onClose(); }
   };
 
   const remove = async () => {
@@ -102,7 +106,7 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
     setBusy(true);
     const done = await ledger.remove([row.id]);
     setBusy(false);
-    if (done) { onClose(); toast('Movimiento eliminado', { label: 'Deshacer', run: () => void ledger.restore([row.id]) }); }
+    if (done) { if (!review) onClose(); toast('Movimiento eliminado', { label: 'Deshacer', run: () => void ledger.restore([row.id]) }); }
   };
 
   const c = cat.get(categoryId);
@@ -114,7 +118,13 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
   );
 
   return (
-    <Sheet title={row ? 'Movimiento' : 'Nuevo movimiento'} onClose={onClose}>
+    <Sheet title={review ? 'Por confirmar' : row ? 'Movimiento' : 'Nuevo movimiento'} onClose={onClose} cross={!!review}>
+      {review && (
+        <div className="card" style={{ padding: '12px 16px' }}>
+          <div className="small"><strong>{review.count} movimiento{review.count === 1 ? '' : 's'} por confirmar</strong>{review.count > 1 ? ', empezando por el más antiguo.' : '.'}</div>
+          {row?.description && <div className="small muted" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>Del banco: {row.description}</div>}
+        </div>
+      )}
       <Segmented<Kind> value={kind} onChange={setKind} options={[['Expense', 'Gasto'], ['Income', 'Ingreso'], ['Transfer', 'Transferencia']]} />
       <div style={{ display: 'flex', gap: 10 }}>
         <div style={{ flex: 1 }}><MoneyInput big value={amount} onChange={setAmount} /></div>
@@ -139,7 +149,7 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
             <div className="card flush">
               <button className="row" onClick={() => setPicking(true)}>
                 <CatBadge cat={c} size={32} />
-                <div className="grow"><div className="sub">Categoría{!row && !touchedCategory && categoryId !== 'uncategorized' ? ' · sugerida' : ''}</div><div className="title">{c?.name ?? 'Sin categoría'}</div></div>
+                <div className="grow"><div className="sub">Categoría{(!row || hint) && !touchedCategory && categoryId !== 'uncategorized' ? ' · sugerida' : ''}</div><div className="title">{c?.name ?? 'Sin categoría'}</div></div>
                 <span className="chev">›</span>
               </button>
             </div>
@@ -152,7 +162,7 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
       {row?.cardPayment && kind === 'Expense' && (
         <p className="small muted" style={{ margin: '0 4px 14px' }}>Es un pago de tarjeta: baja tu cuenta y baja la deuda de la tarjeta. No cuenta como gasto.</p>
       )}
-      {row?.description && <p className="small faint" style={{ margin: '0 4px 14px', overflowWrap: 'anywhere' }}>{row.description}</p>}
+      {!review && row?.description && <p className="small faint" style={{ margin: '0 4px 14px', overflowWrap: 'anywhere' }}>{row.description}</p>}
 
       {!newTransfer && (canRule || row) && kind !== 'Transfer' && (
         <div className="card">
@@ -161,7 +171,8 @@ export function LedgerSheet({ ledger, id, onClose }: { ledger: Ledger; id: strin
         </div>
       )}
 
-      <button className="btn" disabled={!ok || busy} onClick={() => void save()}>{busy ? 'Guardando…' : 'Guardar'}</button>
+      <button className="btn" disabled={!ok || busy} onClick={() => void save()}>{busy ? 'Guardando…' : review ? 'Confirmar' : 'Guardar'}</button>
+      {review && <button className="btn secondary" disabled={busy} onClick={review.onLater}>Dejar para después</button>}
       {row && <button className="btn danger" disabled={busy} onClick={() => void remove()}>Eliminar</button>}
     </Sheet>
   );

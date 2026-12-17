@@ -1,3 +1,5 @@
+import type { Investment } from './logic/investments';
+
 /** Montos siempre en centavos enteros (spec R1). Gasto < 0, ingreso > 0 (R2). */
 export type Cents = number;
 /** 'YYYY-MM-DD' en hora local. */
@@ -12,6 +14,8 @@ export type Frequency = 1 | 2 | 4 | 6 | 12 | 24 | 26 | 52 | null;
 export type RecurringBucket = 'bill' | 'subscription' | 'income' | 'transfer' | 'other';
 export type SpendLimitMode = 'budget' | 'income' | 'custom';
 
+export type AccountSubtype = 'high_yield' | 'mortgage' | 'vehicle' | 'personal';
+
 export interface Account {
   id: string;
   name: string;
@@ -25,6 +29,13 @@ export interface Account {
   estimated?: boolean;
   /** Día del último saldo real confirmado. */
   balanceDate?: ISODate;
+  subtype?: AccountSubtype;
+  /** Tasa efectiva anual en %. */
+  annualRate?: number;
+  creditLimit?: Cents;
+  closingDay?: number;
+  paymentDay?: number;
+  monthlyPayment?: Cents;
 }
 
 export interface Category {
@@ -148,6 +159,8 @@ export interface AppData {
   settings: Settings;
   /** matchKeys de recurrentes sugeridos que el usuario descartó (spec §5.6 paso 7). */
   dismissedRecurring: string[];
+  /** Historial y posiciones por cuenta de inversión (solo modo remoto). */
+  investments?: Record<string, Investment>;
 }
 
 export const uid = (): string =>

@@ -8,6 +8,8 @@ import { Transactions } from './screens/Transactions';
 import { AddTransactionSheet, TransactionSheet } from './screens/TransactionSheet';
 import { LedgerSheet } from './screens/LedgerSheet';
 import { Review } from './screens/Review';
+import { InvestmentPage } from './screens/InvestmentPage';
+import { PendingPopup } from './screens/PendingPopup';
 import { Recurring } from './screens/Recurring';
 import { Budget } from './screens/Budget';
 import { Accounts, Goals, NetWorth } from './screens/Wealth';
@@ -27,7 +29,7 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
 ];
 
 const PAGES: Record<Page, () => JSX.Element> = {
-  budget: Budget, networth: NetWorth, goals: Goals, rules: Rules, accounts: Accounts, settings: SettingsScreen, review: Review,
+  budget: Budget, networth: NetWorth, goals: Goals, rules: Rules, accounts: Accounts, settings: SettingsScreen, review: Review, investment: InvestmentPage,
 };
 
 export function App() {
@@ -35,13 +37,19 @@ export function App() {
   const [tab, setTabState] = useState<Tab>('home');
   const [page, setPage] = useState<Page | null>(null);
   const [txnId, setTxnId] = useState<string | null>(null);
+  const [investmentId, setInvestmentId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [txnFilter, setTxnFilter] = useState<TxnFilter>({});
   const scroller = useRef<HTMLElement>(null);
 
   // Integra el gesto/botón "atrás" del sistema con las páginas secundarias.
   useEffect(() => {
-    const onPop = () => { setTxnId(null); setAdding(false); setPage(null); };
+    const onPop = (e: PopStateEvent) => {
+      setTxnId(null);
+      setAdding(false);
+      setPage((e.state?.p as Page | undefined) ?? null);
+      setInvestmentId((e.state?.id as string | undefined) ?? null);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -55,13 +63,14 @@ export function App() {
   }, []);
 
   const nav = useMemo<Nav>(() => ({
-    tab, setTab, page, txnFilter, setTxnFilter,
+    tab, setTab, page, txnFilter, setTxnFilter, investmentId,
+    openInvestment: (id) => { history.pushState({ p: 'investment', id }, ''); setInvestmentId(id); setPage('investment'); },
     open: (p) => { history.pushState({ p }, ''); setPage(p); },
     back: () => { if (history.state?.p) history.back(); else setPage(null); },
     openTxn: (id) => setTxnId(id),
     addTxn: () => setAdding(true),
     showTransactions: (f) => { setTxnFilter(f); setPage(null); setTabState('transactions'); },
-  }), [tab, setTab, page, txnFilter]);
+  }), [tab, setTab, page, txnFilter, investmentId]);
 
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [tab, page]);
 
@@ -81,6 +90,7 @@ export function App() {
         </nav>
         {txnId && (ledger ? <LedgerSheet key={txnId} ledger={ledger} id={txnId} onClose={() => setTxnId(null)} /> : <TransactionSheet id={txnId} onClose={() => setTxnId(null)} />)}
         {adding && (ledger ? <LedgerSheet ledger={ledger} id={null} onClose={() => setAdding(false)} /> : <AddTransactionSheet onClose={() => setAdding(false)} />)}
+        <PendingPopup busy={!!txnId || adding || !!page} />
         <ToastHost />
       </div>
     </NavCtx.Provider>

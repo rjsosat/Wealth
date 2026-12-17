@@ -69,7 +69,8 @@ export function MonthSwitch({ month, onChange, max }: { month: MonthKey; onChang
   );
 }
 
-export function Sheet({ title, onClose, children, right }: { title: string; onClose: () => void; children: ReactNode; right?: ReactNode }) {
+/** `cross` cambia "Cerrar" por una ✕ a la derecha. */
+export function Sheet({ title, onClose, children, right, cross }: { title: string; onClose: () => void; children: ReactNode; right?: ReactNode; cross?: boolean }) {
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -83,9 +84,9 @@ export function Sheet({ title, onClose, children, right }: { title: string; onCl
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-grip" />
         <div className="sheet-head">
-          <button className="icon-btn" onClick={onClose}>Cerrar</button>
+          {cross ? <div style={{ minWidth: 64 }} /> : <button className="icon-btn" onClick={onClose}>Cerrar</button>}
           <h3>{title}</h3>
-          <div style={{ minWidth: 64, display: 'flex', justifyContent: 'flex-end' }}>{right}</div>
+          <div style={{ minWidth: 64, display: 'flex', justifyContent: 'flex-end' }}>{cross ? <button className="icon-btn" aria-label="Cerrar" onClick={onClose}>✕</button> : right}</div>
         </div>
         <div className="sheet-body">{children}</div>
       </div>

@@ -2,12 +2,18 @@
  * Libro contable sobre las filas de Supabase: a qué cuenta pertenece cada fila,
  * cuánto mueve en cada cuenta y qué saldo resulta. Funciones puras.
  */
-import type { Account, Cents, ISODate, NetWorthSnapshot, Settings } from '../model';
+import type { Account, AccountSubtype, Cents, ISODate, NetWorthSnapshot, Settings } from '../model';
 import { addDays } from '../lib/dates';
 import { isDebtKind } from '../logic/goals';
 import type { AccountRow, TxRow } from './mapping';
 
-export interface AccountSettingsRow { account_id: string; currency: string | null; include_in_net_worth: boolean; aliases: string[] }
+export interface AccountSettingsRow { account_id: string; currency: string | null; include_in_net_worth: boolean; aliases: string[];
+  kind?: Account['kind'] | null; subtype?: AccountSubtype | null; annual_rate?: number | string | null; credit_limit_cents?: number | null;
+  closing_day?: number | null; payment_day?: number | null; monthly_payment_cents?: number | null;
+}
+export interface InvestmentDayRow { account_id: string; date: ISODate; value: number | string; cash: number | string | null; net_flow: number | string; captured_at: string }
+export interface HoldingRow { account_id: string; date: ISODate; symbol: string; name: string | null; quantity: number | string; price: number | string | null; value: number | string; cost: number | string | null }
+export type AccountDetails = Pick<Account, 'subtype' | 'annualRate' | 'creditLimit' | 'closingDay' | 'paymentDay' | 'monthlyPayment'>;
 export interface BalanceRow { account_id: string; balance_at: string; balance_cents: number }
 
 export interface LedgerAccount {
@@ -19,6 +25,7 @@ export interface LedgerAccount {
   include: boolean;
   /** Últimos dígitos (tarjeta o cuenta) que el banco usa para nombrarla. */
   aliases: string[];
+  details: AccountDetails;
 }
 
 export interface Leg { accountId: string; at: number; amount: Cents; currency: string }
@@ -39,11 +46,17 @@ export function ledgerAccounts(rows: AccountRow[], settings: AccountSettingsRow[
     return {
       id: r.id,
       name: r.name,
-      kind: KIND[(r.account_type ?? '').toLowerCase()] ?? 'other',
+      // El tipo elegido en Wealth manda; la tabla accounts no se modifica.
+      kind: s?.kind ?? KIND[(r.account_type ?? '').toLowerCase()] ?? 'other',
       currency: s?.currency ?? (/\bUSD\b|\$/i.test(r.name) ? 'USD' : appCurrency),
       initial: cents(r.initial_balance),
       include: s?.include_in_net_worth ?? true,
       aliases: [...(r.card_last_4 ? [r.card_last_4] : []), ...(s?.aliases ?? [])].filter(Boolean),
+      details: {
+        subtype: s?.subtype ?? undefined, annualRate: s?.annual_rate == null ? undefined : Number(s.annual_rate),
+        creditLimit: s?.credit_limit_cents ?? undefined, closingDay: s?.closing_day ?? undefined, paymentDay: s?.payment_day ?? undefined,
+        monthlyPayment: s?.monthly_payment_cents ?? undefined,
+      },
     };
   });
 }
@@ -107,13 +120,16 @@ export function exchange(amount: Cents, from: string, to: string, s: Settings): 
 
 export interface AccountBook { account: LedgerAccount; legs: { at: number; amount: Cents }[]; anchors: { at: number; amount: Cents }[] }
 
-export function buildBooks(accounts: LedgerAccount[], legs: Leg[], balances: BalanceRow[], s: Settings): AccountBook[] {
+export function buildBooks(accounts: LedgerAccount[], legs: Leg[], balances: BalanceRow[], s: Settings, days: InvestmentDayRow[] = []): AccountBook[] {
   return accounts.map((account) => ({
     account,
     legs: legs.filter((l) => l.accountId === account.id).map((l) => ({ at: l.at, amount: exchange(l.amount, l.currency, account.currency, s) })),
-    anchors: balances
-      .filter((b) => b.account_id === account.id)
-      .map((b) => ({ at: Date.parse(b.balance_at), amount: Number(b.balance_cents) }))
+    anchors: [
+      ...balances.filter((b) => b.account_id === account.id).map((b) => ({ at: Date.parse(b.balance_at), amount: Number(b.balance_cents) })),
+      // El cierre de cada día también es un saldo real; el de hoy vale desde que se tomó.
+      ...days.filter((d) => d.account_id === account.id)
+        .map((d) => ({ at: Math.min(Date.parse(`${d.date}T23:59:59-05:00`), Date.parse(d.captured_at)), amount: cents(d.value) })),
+    ]
       .sort((a, b) => a.at - b.at),
   }));
 }
@@ -140,6 +156,7 @@ export function toAccounts(books: AccountBook[], s: Settings): Account[] {
   return books.map((b) => {
     const native = balanceAt(b, Infinity);
     return {
+      ...b.account.details,
       id: b.account.id,
       name: b.account.name,
       kind: b.account.kind,

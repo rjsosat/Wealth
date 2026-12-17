@@ -160,7 +160,7 @@ describe('§5.7–5.9 metas, patrimonio y división', () => {
       { id: '1', name: 'a', kind: 'checking', balance: 100_000, includeInNetWorth: true },
       { id: '2', name: 'b', kind: 'credit', balance: -30_000, includeInNetWorth: true },
       { id: '3', name: 'c', kind: 'savings', balance: 999_999, includeInNetWorth: false },
-    ])).toEqual({ assets: 100_000, debts: 30_000, net: 70_000 });
+    ])).toEqual({ assets: 100_000, debts: 30_000, cards: 30_000, loans: 0, net: 70_000 });
   });
   it('la última parte absorbe el redondeo', () => {
     expect(splitEvenly(-1_000, 3)).toEqual([-333, -333, -334]);

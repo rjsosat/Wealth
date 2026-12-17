@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Account, Cents, ISODate } from '../model';
 import { uid } from '../model';
 import { todayISO } from '../lib/dates';
-import { ACCOUNT_TYPE } from './ledger';
+import { ACCOUNT_TYPE, type AccountSettingsRow } from './ledger';
 import { toLimaDate, type AccountRow, type RuleRow, type TxRow } from './mapping';
 
 const TX_COLUMNS = 'id,amount,currency,title,description,category_id,payment_method,date,type,confirmation,bank_ref';
@@ -119,7 +119,7 @@ export const editing = (db: SupabaseClient) => {
       return one(must(await db.from('accounts').insert({ id: uid(), name, initial_balance: 0, account_type: ACCOUNT_TYPE[kind] })
         .select('id,name,initial_balance,card_last_4,account_type')) as AccountRow[]);
     },
-    async saveAccountSettings(s: { account_id: string; currency: string; include_in_net_worth: boolean; aliases: string[] }): Promise<void> {
+    async saveAccountSettings(s: AccountSettingsRow): Promise<void> {
       const { error } = await db.from('wealth_account_settings').upsert(s);
       if (error) throw new Error(error.message);
     },

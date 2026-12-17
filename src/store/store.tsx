@@ -13,7 +13,7 @@ import { buildDemo } from './demo';
 import { supabase } from '../remote/client';
 import { composeAppData, isCardPayment, resolveRows, type RemoteOwned, type RemoteRaw, type TxRow } from '../remote/mapping';
 import { editing, type TransferInput, type TxInput } from '../remote/editing';
-import type { LedgerAccount } from '../remote/ledger';
+import type { AccountDetails, AccountSettingsRow, LedgerAccount } from '../remote/ledger';
 import type { ReviewRow } from '../remote/review';
 import { loadRemote, writes } from '../remote/repo';
 import { toast } from '../ui/toast';
@@ -75,7 +75,7 @@ export interface Ledger {
   restore(ids: string[]): Promise<boolean>;
   addRule(pattern: string, title: string, categoryId: string): Promise<boolean>;
   dismissPair(key: string): Promise<boolean>;
-  saveAccount(a: { id?: string; name: string; kind: Account['kind']; currency: string; include: boolean; aliases: string[]; balance: Cents | null }): Promise<boolean>;
+  saveAccount(a: { id?: string; name: string; kind: Account['kind']; currency: string; include: boolean; aliases: string[]; details: AccountDetails; balance: Cents | null }): Promise<boolean>;
 }
 
 interface Store {
@@ -444,7 +444,12 @@ function RemoteStoreProvider({ children }: { children: ReactNode }) {
           id = row.id;
           setRaw((r) => (r ? { ...r, accounts: [...r.accounts, row] } : r));
         }
-        const settings = { account_id: id, currency: a.currency, include_in_net_worth: a.include, aliases: a.aliases };
+        const d = a.details;
+        const settings: AccountSettingsRow = {
+          account_id: id, currency: a.currency, include_in_net_worth: a.include, aliases: a.aliases, kind: a.kind, subtype: d.subtype ?? null,
+          annual_rate: d.annualRate ?? null, credit_limit_cents: d.creditLimit ?? null, closing_day: d.closingDay ?? null,
+          payment_day: d.paymentDay ?? null, monthly_payment_cents: d.monthlyPayment ?? null,
+        };
         await e.saveAccountSettings(settings);
         setOwned((o) => (o ? { ...o, accountSettings: [...(o.accountSettings ?? []).filter((x) => x.account_id !== id), settings] } : o));
         if (a.balance != null) {
